@@ -1,38 +1,20 @@
--- Keymaps and which-key integration, ported from the Gentle-shell.lua reference.
+-- Keymaps, ported from the Gentle-shell.lua reference.
+-- which-key compatibility is passive only: every map carries a "pi-agent: ..."
+-- desc, which which-key (v2/v3) auto-discovers in its popup. We deliberately do
+-- NOT call which-key register/add ourselves — explicit group registration was a
+-- suspect for "issues reported with your which-key mappings" warnings under
+-- NvChad + which-key v3, and the group header adds no functional value.
 local config = require("pi_agent.config")
 local commands = require("pi_agent.commands")
 local providers = require("pi_agent.providers")
 
 local M = {}
 
-local function spec()
-  local prefix = config.current.keys.prefix
-  return {
-    { prefix, group = "pi-agent", icon = { icon = "󰚩 ", hl = "PiAgentIcon" } },
-  }
-end
-
-local function register_which_key()
-  local ok, which_key = pcall(require, "which-key")
-  if not ok then
-    return
-  end
-  -- which-key auto-discovers desc'd maps; this only adds the group header.
-  -- register()/add() accept the same spec table (v2/v3 compatible, no opts).
-  if which_key.register then
-    pcall(which_key.register, spec())
-  elseif which_key.add then
-    pcall(which_key.add, spec())
-  end
-end
-
 local function map(mode, lhs, fn, desc)
   vim.keymap.set(mode, lhs, fn, { desc = "pi-agent: " .. desc, silent = true })
 end
 
 function M.setup()
-  register_which_key()
-
   local p = config.current.keys.prefix
 
   -- Prefix already ends in "a" (default "<leader>a"); suffixes are single letters

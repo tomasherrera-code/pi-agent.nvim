@@ -84,6 +84,22 @@ Gentle-shell.lua   -- ORIGINAL REFERENCE (lazy.nvim spec, pink theme); do not mo
 
 ## Changelog
 
+- **2026-06-12 — which-key warning: diagnosed, explicit group registration removed.**
+  User saw "There were issues reported with your which-key mappings" in their
+  interactive NvChad session (which-key v3.17.0). Could NOT reproduce in any
+  headless environment: `:checkhealth which-key` on the real config reports
+  "No issues reported" (only informational mini.icons warning); no warning with
+  or without pi-agent; minimal repro of both the current and the pre-fix spec
+  forms registers clean (no `wk.mappings.notifs`); UIEnter/VeryLazy interactive
+  simulation also clean. Removed the explicit which-key `register`/`add` group
+  header from keys.lua (purely cosmetic — maps carry "pi-agent: ..." descs that
+  which-key auto-discovers) so pi-agent cannot be the source. Re-verified:
+  SMOKE OK; real config 9/9 commands, n-mode aa/at/aS + v-mode aa/av present,
+  old aaa/aat gone. OPEN ITEM: if the warning persists after a full nvim
+  restart, it is NOT pi-agent — obtain the culprit via
+  `:lua print(vim.inspect(require('which-key.mappings').notifs))` or the
+  "Checking for issues with your mappings" section of `:checkhealth which-key`.
+  Files: lua/pi_agent/keys.lua, this file.
 - **2026-06-12 — Verification status for the keymap fix (da7de5a).**
   Independent verifier (gentle-ai-verify) UNAVAILABLE: its configured model
   `models/gemini-4-argon` returns provider 404 ("no longer available to new
