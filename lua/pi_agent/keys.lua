@@ -8,7 +8,7 @@ local M = {}
 local function spec()
   local prefix = config.current.keys.prefix
   return {
-    { prefix, group = "pi-agent", icon = { icon = "󰚩 ", hl = "PiAgentIcon" }, mode = { "n", "x" } },
+    { prefix, group = "pi-agent", icon = { icon = "󰚩 ", hl = "PiAgentIcon" } },
   }
 end
 
@@ -17,9 +17,10 @@ local function register_which_key()
   if not ok then
     return
   end
-  -- which-key >= 2 formats: register()/add() accept the same spec table.
+  -- which-key auto-discovers desc'd maps; this only adds the group header.
+  -- register()/add() accept the same spec table (v2/v3 compatible, no opts).
   if which_key.register then
-    pcall(which_key.register, spec(), { mode = { "n", "x" }, notify = false })
+    pcall(which_key.register, spec())
   elseif which_key.add then
     pcall(which_key.add, spec())
   end
@@ -34,25 +35,27 @@ function M.setup()
 
   local p = config.current.keys.prefix
 
-  map("n", p .. "aa", function()
+  -- Prefix already ends in "a" (default "<leader>a"); suffixes are single letters
+  -- so the effective keys are <leader>aa, <leader>at, ... as documented.
+  map("n", p .. "a", function()
     commands.ask_buffer()
   end, "Preguntar al agente (buffer)")
-  map("x", p .. "aa", function()
+  map("x", p .. "a", function()
     commands.send_selection("inline")
   end, "Enviar selección (inline)")
-  map("x", p .. "av", function()
+  map("x", p .. "v", function()
     commands.send_selection("tui")
   end, "Enviar selección (TUI)")
-  map({ "n", "t" }, p .. "at", commands.toggle_tui, "Alternar terminal del agente")
-  map("n", p .. "ar", commands.resume_session, "Reanudar sesión")
-  map("n", p .. "aR", commands.continue_last_session, "Continuar última sesión")
-  map("n", p .. "am", providers.select_model, "Cambiar modelo")
-  map("n", p .. "ap", providers.manage, "Gestionar proveedores")
-  map("n", p .. "ah", providers.select_thinking, "Cambiar thinking")
-  map("n", p .. "ac", commands.cancel, "Cancelar petición")
-  map("n", p .. "as", commands.toggle_session, "Alternar guardado de sesión")
-  map("n", p .. "al", commands.show_log, "Ver log")
-  map("n", p .. "aS", commands.status, "Estado de backends y selección")
+  map({ "n", "t" }, p .. "t", commands.toggle_tui, "Alternar terminal del agente")
+  map("n", p .. "r", commands.resume_session, "Reanudar sesión")
+  map("n", p .. "R", commands.continue_last_session, "Continuar última sesión")
+  map("n", p .. "m", providers.select_model, "Cambiar modelo")
+  map("n", p .. "p", providers.manage, "Gestionar proveedores")
+  map("n", p .. "h", providers.select_thinking, "Cambiar thinking")
+  map("n", p .. "c", commands.cancel, "Cancelar petición")
+  map("n", p .. "s", commands.toggle_session, "Alternar guardado de sesión")
+  map("n", p .. "l", commands.show_log, "Ver log")
+  map("n", p .. "S", commands.status, "Estado de backends y selección")
 end
 
 return M

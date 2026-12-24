@@ -34,6 +34,8 @@ lua/pi_agent/
 ├── commands.lua   -- ask_buffer / send_selection / TUI actions / status + :PiAgent* user commands
 └── keys.lua       -- keymaps under configurable prefix + which-key group registration
 tests/smoke.lua    -- headless load test: setup, commands, keymaps, agents.cmd(), state round-trip
+~/.config/nvim/lua/plugins/custom/pi_agent.lua -- TEST HARNESS: lazy spec pointing at this repo
+                                                  (dir = ~/Projects/plugin-nvim, lazy = false)
 odd/tasks/pi-agent-plugin.md -- ODD specification (specs S1–S4, tasks, log)
 Gentle-shell.lua   -- ORIGINAL REFERENCE (lazy.nvim spec, pink theme); do not modify, port from it
 ```
@@ -82,6 +84,20 @@ Gentle-shell.lua   -- ORIGINAL REFERENCE (lazy.nvim spec, pink theme); do not mo
 
 ## Changelog
 
+- **2026-06-12 — Test harness in user's nvim + keymap fix.**
+  Added `~/.config/nvim/lua/plugins/custom/pi_agent.lua` (NvChad + lazy.nvim config,
+  `dir` points at this repo, eager load) so the plugin can be tested interactively.
+  Verified in the real config: 9 commands + 11 normal-mode keymaps registered.
+  Found and fixed a real bug: prefix default is `<leader>a` and keys.lua appended
+  two-letter suffixes, producing `<leader>aaa`/`<leader>aat` instead of the documented
+  `<leader>aa`/`<leader>at`. Suffixes are now single letters (code matches README/help).
+  Also simplified which-key group registration (removed v2-style `mode` field and opts
+  table) which was causing "issues reported with your which-key mappings" warnings under
+  NvChad's which-key v3. Repo smoke test re-run: SMOKE OK. Debugging note: Lua patterns
+  use `-` as a lazy quantifier, so `desc:match('^pi-agent:')` silently fails to match the
+  literal string; use `pi%-agent` or `string.find(desc, 'pi-agent:', true)` in tests.
+  Why: user asked to install the plugin into their nvim for testing; verification exposed
+  the keymap/documentation mismatch. Files: lua/pi_agent/keys.lua, this file.
 - **2026-06-12 — Initial scaffold and port (v0.1).**
   Created git repo; ported `Gentle-shell.lua` reference into a standalone plugin:
   `lua/pi_agent/{init,config,agents,state,theme,input,terminal,providers,commands,keys}.lua`;
