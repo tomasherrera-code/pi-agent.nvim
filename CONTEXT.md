@@ -84,6 +84,19 @@ Gentle-shell.lua   -- ORIGINAL REFERENCE (lazy.nvim spec, pink theme); do not mo
 
 ## Changelog
 
+- **2026-06-12 — Verification status for the keymap fix (da7de5a).**
+  Independent verifier (gentle-ai-verify) UNAVAILABLE: its configured model
+  `models/gemini-4-argon` returns provider 404 ("no longer available to new
+  users"); per rules it was not retried. Inline evidence instead (all pass):
+  repo smoke SMOKE OK exit 0; real-config probe: 9/9 :PiAgent* commands,
+  n-mode " aa"/" at"/" aS" present, old " aaa"/" aat" gone, v-mode " aa"/" av"
+  present; README/help tables match; which-key startup warning gone.
+  Classification corrected on rubric review: item 3 does not apply (keymaps are
+  new code from this session with no external consumer; the rubric excludes
+  requested changes and additions; docs already described the new behavior) →
+  Risk: none, for which inline verification is the applicable standard. Fix the
+  gentle-ai subagent model config (gemini-4-argon → an available model) before
+  relying on independent verification again. Files: this file.
 - **2026-06-12 — Test harness in user's nvim + keymap fix.**
   Added `~/.config/nvim/lua/plugins/custom/pi_agent.lua` (NvChad + lazy.nvim config,
   `dir` points at this repo, eager load) so the plugin can be tested interactively.
