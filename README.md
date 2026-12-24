@@ -1,51 +1,135 @@
 # pi-agent.nvim
 
-Agent integration for Neovim: talk to [pi](https://pi.dev) / gentle-shell (or any
-custom agent binary you have installed) from inside Neovim — TUI sessions, inline
-requests, selection-to-agent, model/thinking/provider management.
+Minimalist, colorscheme-adaptive AI coding suite for Neovim. Combines
+**Copilot-style inline ghost-text autocompletion (FIM)** over streaming SSE with
+persistent floating TUI sessions, buffer and visual-selection prompts, cached
+model & thinking pickers, and 2-step local/cloud provider setup.
 
-It **adapts to what is installed**: it probes for agent backends (`gentle-shell`,
-`pi`, `agy`, or custom binaries you configure) and uses `pablopunk/pi.nvim` for
-inline features when that plugin is present, degrading gracefully when it is not.
+Zero mandatory plugin dependencies: floating terminals, menus, visual-selection
+capture, and status cards work out of the box on stock Neovim >= 0.10 while
+adapting automatically to your active colorscheme.
 
-Reference behavior ported from `Gentle-shell.lua` (pink theme, floating terminal,
-floating prompt input).
+## Highlights
+
+- **Copilot-style Inline FIM Ghost Text (Phase 1)** — Streaming SSE suggestions
+  via `curl` + `vim.system` rendered with `nvim_buf_set_extmark` (`virt_text` +
+  `virt_lines`), `vim.uv.new_timer()` debouncing, instant `:kill()` cancellation,
+  0ms type-through prefix shifting, `<Tab>` full accept (conflict-free with
+  `nvim-cmp` / `blink.cmp`), `<C-Right>` word-by-word accept, `<M-Right>` line
+  accept, and `<C-e>` dismiss.
+- **Adaptive minimalist UI** — Links to `NormalFloat`, `FloatBorder`,
+  `FloatTitle`, and `Comment` so windows match any system/editor theme (dark or
+  light). Optional `"rose"` preset preserves the original `Gentle-shell.lua`
+  palette.
+- **Semantic icons** — Every option, capability (`󰧑` reasoning, `󰋩` vision),
+  and thinking intensity (`󰤄` `off` → `󱐋` `xhigh`) carries a matched Nerd Font
+  icon (`ui.icons = false` disables all icons cleanly).
+- **Zero-dep persistent floating TUI** — `<leader>at` toggles a floating (or
+  `right` / `bottom` split) terminal using `jobstart({ term = true })`, keeping
+  the session alive in the background.
+- **Live TUI injection & native visual selection** — Send the current buffer or
+  any visual selection (`<leader>aa` / `<leader>av` / `:'<,'>Pi send`) without
+  requiring `pi.nvim`; when a TUI session is already running, prompts are
+  injected directly into it via bracketed paste.
+- **Instant model & action menus** — `:Pi` opens a quick Action Palette; model
+  lists are cached in memory after the first fetch (`0ms` re-open) with an
+  in-menu reload option.
 
 ## Requirements
 
-- Neovim >= 0.10 (uses `vim.system`, floating window titles/footers)
-- At least one agent backend on `$PATH`: `gentle-shell`, `pi`, `agy`, or a custom binary
-- Optional: [folke/snacks.nvim](https://github.com/folke/snacks.nvim) (floating terminals)
-- Optional: [pablopunk/pi.nvim](https://github.com/pablopunk/pi.nvim) (inline `pi.run` features)
-- Optional: [folke/which-key.nvim](https://github.com/folke/which-key.nvim) (keymap hints)
+- Neovim >= 0.10
+- At least one agent binary on `$PATH`: `gentle-shell`, `pi`, `agy`, or custom
+- Optional: Nerd Font (when `ui.icons = true`)
+- Optional: [pablopunk/pi.nvim](https://github.com/pablopunk/pi.nvim) (inline `pi.run` edits)
+- Optional: [folke/snacks.nvim](https://github.com/folke/snacks.nvim) (when `terminal.provider = "snacks"`)
+- Optional: [folke/which-key.nvim](https://github.com/folke/which-key.nvim) (auto-discovers shortcut labels & icons)
 
-## Install (lazy.nvim, local)
+## Install (lazy.nvim)
 
 ```lua
 {
-  dir = "~/Projects/plugin-nvim", -- point this at a clone of this repo
+  dir = "~/Projects/plugin-nvim",
   name = "pi-agent.nvim",
+  lazy = false,
   config = function()
     require("pi_agent").setup({})
   end,
 }
 ```
 
-With snacks.nvim / pi.nvim / which-key.nvim installed, features light up automatically.
-
 ## Configuration
+
+All fields shown with their defaults:
 
 ```lua
 require("pi_agent").setup({
   agents = {
-    binaries = { "gentle-shell", "pi", "agy" }, -- probed in order
-    backend = nil,        -- force one: "pi", "agy", "/path/to/bin"
-    extra_args = {},      -- appended to every TUI command
-    models_json = nil,    -- custom models.json path (default: $GENTLE_SHELL_HOME or ~/.gentle-shell/agent)
+    binaries = { "gentle-shell", "pi", "agy" },
+    backend = nil,         -- force one: "pi", "agy", "/path/to/bin"
+    extra_args = {},       -- appended to every TUI command
+    models_json = nil,     -- custom models.json path
+  },
+  completion = {
+    enabled = true,
+    auto_trigger = true,
+    debounce_ms = 180,
+    provider = "auto",     -- "auto" | "google" | "nvidia" | "openrouter" | "openai" | "groq" | "ollama"
+    model = nil,           -- override provider default model
+    max_tokens = 160,
+    keymap = {
+      accept = "<Tab>",
+      accept_word = "<C-Right>",
+      accept_line = "<M-Right>",
+      dismiss = "<C-e>",
+      trigger = "<M-\\>",
+      prioritize_ghost = false,
+    },
+  },
+  theme = {
+    enabled = true,
+    preset = "auto",       -- "auto" (adapts to system/colorscheme) | "rose"
+  },
+  ui = {
+    icons = true,          -- semantic Nerd Font icons per option
+    picker = "float",      -- "float" (built-in minimalist menu) | "system" (vim.ui.select)
+    border = "rounded",
+  },
+  context = {
+    diagnostics = true,    -- attach buffer/range LSP diagnostics when present
+  },
+  terminal = {
+    provider = "native",   -- "native" | "snacks"
+    layout = "float",      -- "float" | "right" | "bottom"
+    width = 0.86,
+    height = 0.84,
+    split_width = 0.42,
+    split_height = 0.35,
+    border = "rounded",
+    reuse_session = true,  -- inject prompts into running TUI session
+  },
+  keys = {
+    enabled = true,
+    prefix = "<leader>a",
+    show_unavailable = false,
+    mappings = {           -- set any key to false to disable it
+      menu = "<Space>",
+      ask = "a",
+      send_tui = "v",
+      toggle = "t",
+      resume = "r",
+      continue = "R",
+      models = "m",
+      providers = "p",
+      thinking = "h",
+      status = "S",
+      cancel = "c",        -- registered only when pi.nvim is installed
+      session = "s",       -- registered only when pi.nvim is installed
+      log = "l",           -- registered only when pi.nvim is installed
+    },
   },
   pi_nvim = {
-    enabled = true,       -- configure pablopunk/pi.nvim when installed
-    opts = {              -- forwarded to require("pi").setup()
+    enabled = true,
+    opts = {
       thinking = "off",
       skills = true,
       extensions = true,
@@ -53,42 +137,48 @@ require("pi_agent").setup({
       context = { diagnostics = { enabled = true } },
     },
   },
-  theme = { enabled = true },
-  terminal = { width = 0.86, height = 0.84, border = "rounded" },
-  keys = { prefix = "<leader>a" },
 })
 ```
 
 ## Commands
 
+Unified `:Pi` command (with `<Tab>` completion and visual range support):
+
 | Command | Action |
 | --- | --- |
-| `:PiAgent [args]` | Open the agent TUI (extra args passed to the backend) |
-| `:PiAgentToggle` | Toggle the agent TUI |
-| `:PiAgentResume` | Resume a session (backend picker) |
-| `:PiAgentContinue` | Continue the last session |
-| `:PiAgentAsk [prompt]` | Ask about the current buffer (inline if pi.nvim, else TUI) |
-| `:PiAgentModels` | Pick the active model (from `<backend> --list-models`) |
-| `:PiAgentThinking` | Pick the thinking level |
-| `:PiAgentProviders` | Auth login / add custom provider / edit models.json |
-| `:PiAgentStatus` | Show detected backends, active backend, and selection |
+| `:Pi` | Open the quick Action Palette |
+| `:Pi toggle` | Show / hide the persistent agent TUI |
+| `:Pi complete [on\|off\|toggle\|trigger]` | Manage or force-trigger inline FIM ghost-text completion |
+| `:Pi ask [prompt]` | Ask about the current buffer |
+| `:'<,'>Pi [send] [prompt]` | Send visual selection + prompt |
+| `:Pi models [refresh]` | Pick active model (cached; `refresh` reloads) |
+| `:Pi thinking [level]` | Pick or set thinking level (`off`..`xhigh`) |
+| `:Pi providers` | OAuth/API-key login, 2-step Ollama/LM Studio preset, or edit `models.json` |
+| `:Pi resume` / `:Pi continue` | Resume a session / continue the last session |
+| `:Pi status` | Show floating status card |
+| `:Pi reset` | Restart the persistent TUI process |
+| `:checkhealth pi_agent` | Run native Neovim diagnostics |
+
+Legacy commands (`:PiAgent`, `:PiAgentToggle`, `:PiAgentAsk`, `:PiAgentModels`,
+`:PiAgentThinking`, `:PiAgentProviders`, `:PiAgentResume`, `:PiAgentContinue`,
+`:PiAgentStatus`) remain available as aliases.
 
 ## Keymaps (default prefix `<leader>a`)
 
 | Key | Mode | Action |
 | --- | --- | --- |
-| `aa` | n | Ask the agent about the buffer |
-| `aa` | x | Send selection + prompt (inline, needs pi.nvim) |
-| `av` | x | Send selection + prompt (TUI, needs pi.nvim) |
-| `at` | n/t | Toggle the agent TUI |
-| `ar` / `aR` | n | Resume / continue last session |
-| `am` | n | Change model |
-| `ap` | n | Manage providers / external models |
-| `ah` | n | Change thinking level |
-| `ac` | n | Cancel request (pi.nvim) |
-| `as` | n | Toggle session saving (pi.nvim) |
-| `al` | n | Show log (pi.nvim) |
-| `aS` | n | Status: backends + selection |
+| `<Space>` | n | `󰍜` Quick Action Palette |
+| `t` | n / t | `󰚩` Toggle agent terminal |
+| `i` | n | `󱜙` Toggle inline FIM ghost-text completion |
+| `a` | n | `󰭹` Ask about current file |
+| `a` | x | `󰒅` Send selection (inline if `pi.nvim`, else TUI) |
+| `v` | x | `` Send selection to TUI |
+| `m` | n | `󰘦` Change model |
+| `h` | n | `󰧑` Thinking level |
+| `p` | n | `󰌆` Providers & local models |
+| `r` / `R` | n | `󰦛` Resume / `󰐊` Continue session |
+| `S` | n | `󰓙` Agent status card |
+| `c` / `s` / `l` | n | Cancel / toggle session / log *(registered only when `pi.nvim` is installed)* |
 
 ## Development
 
@@ -96,5 +186,5 @@ require("pi_agent").setup({
 nvim --headless -u NONE -i NONE --cmd "set rtp^=." -c "luafile tests/smoke.lua"
 ```
 
-Project context for AI-assisted development lives in `CONTEXT.md`; the ODD
-specification lives in `odd/tasks/pi-agent-plugin.md`.
+Project context lives in `CONTEXT.md`; the ODD specification lives in
+`odd/tasks/pi-agent-plugin.md`.

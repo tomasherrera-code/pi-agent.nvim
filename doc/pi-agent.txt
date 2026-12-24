@@ -1,4 +1,4 @@
-*pi-agent.txt*  Agent integration for Neovim
+*pi-agent.txt*  Minimalist adaptive agent integration for Neovim
 *pi-agent* >
 Author: Armando
 Home: https://github.com/armando/plugin-nvim
@@ -6,97 +6,94 @@ License: MIT
 
 INTRODUCTION                                    *pi-agent-intro*
 
-pi-agent.nvim connects Neovim to pi/gentle-shell agent backends (or any custom
-agent binary). It detects installed backends, opens TUI sessions, sends buffer
-or visual-selection context, and manages models, thinking levels, and providers.
+pi-agent.nvim connects Neovim to pi, gentle-shell, agy, or any custom agent
+binary. It adapts to your active colorscheme, provides semantic icons for each
+option, manages a zero-dependency persistent floating TUI, sends buffer or
+visual-selection context natively, and manages models, thinking levels, and
+local/cloud providers.
 
 REQUIREMENTS                                    *pi-agent-requirements*
 
 - Neovim >= 0.10
 - An agent binary on $PATH: gentle-shell, pi, agy, or custom
-- Optional: snacks.nvim (floating terminals), pablopunk/pi.nvim (inline),
-  which-key.nvim (hints)
+- Optional: Nerd Font (disable icons with `ui = { icons = false }`)
+- Optional: pablopunk/pi.nvim (inline edits), snacks.nvim, which-key.nvim
 
 SETUP                                           *pi-agent-setup*
 
 >lua
     require("pi_agent").setup({
-      agents = { binaries = { "gentle-shell", "pi", "agy" } },
+      theme = { preset = "auto" }, -- "auto" (colorscheme) | "rose"
+      ui = { icons = true, picker = "float" },
+      terminal = { layout = "float" }, -- "float" | "right" | "bottom"
       keys = { prefix = "<leader>a" },
     })
 <
 
-See |pi-agent-commands| and |pi-agent-mappings|.
-
 COMMANDS                                        *pi-agent-commands*
 
-                                                *:PiAgent*
-:PiAgent [args]     Open the agent TUI. Extra args are passed to the backend.
+                                                *:Pi*
+:Pi [subcommand]    Unified command with Tab completion. With no arguments,
+                    opens the quick Action Palette. Subcommands:
+                    `toggle`, `complete`, `open`, `ask`, `send`, `models`,
+                    `thinking`, `providers`, `resume`, `continue`, `status`,
+                    `reset`. Supports visual ranges: `:'<,'>Pi send [prompt]`.
 
-                                                *:PiAgentToggle*
-:PiAgentToggle      Toggle the agent TUI.
+                                                *:PiCompleteToggle*
+:PiCompleteToggle   Toggle Copilot-style inline FIM ghost-text completion.
 
-                                                *:PiAgentResume*
-:PiAgentResume      Resume a session.
+Legacy commands remain supported:
+  |:PiAgent|, |:PiAgentToggle|, |:PiAgentAsk|, |:PiAgentModels|,
+  |:PiAgentThinking|, |:PiAgentProviders|, |:PiAgentResume|,
+  |:PiAgentContinue|, |:PiAgentStatus|.
 
-                                                *:PiAgentContinue*
-:PiAgentContinue    Continue the last session.
-
-                                                *:PiAgentAsk*
-:PiAgentAsk [prompt]  Ask about the current buffer. Uses pi.nvim inline when
-                      installed, otherwise sends through the TUI backend.
-
-                                                *:PiAgentModels*
-:PiAgentModels      Pick the active model from `<backend> --list-models`.
-
-                                                *:PiAgentThinking*
-:PiAgentThinking    Pick the thinking level.
-
-                                                *:PiAgentProviders*
-:PiAgentProviders   Auth login, add a custom provider/model, or edit
-                    models.json.
-
-                                                *:PiAgentStatus*
-:PiAgentStatus      Show detected backends, active backend, and selection.
+Run `:checkhealth pi_agent` for full environment and backend diagnostics.
 
 MAPPINGS                                        *pi-agent-mappings*
 
-Default prefix <leader>a (configurable via keys.prefix):
+Default prefix `<leader>a` (`keys.prefix`; per-key overrides in `keys.mappings`):
 
-  {prefix}aa   (n) Ask the agent about the buffer
-  {prefix}aa   (x) Send selection + prompt (inline, needs pi.nvim)
-  {prefix}av   (x) Send selection + prompt (TUI, needs pi.nvim)
-  {prefix}at   (n/t) Toggle the agent TUI
-  {prefix}ar   (n) Resume a session
-  {prefix}aR   (n) Continue the last session
-  {prefix}am   (n) Change model
-  {prefix}ap   (n) Manage providers / external models
-  {prefix}ah   (n) Change thinking level
-  {prefix}ac   (n) Cancel request (pi.nvim)
-  {prefix}as   (n) Toggle session saving (pi.nvim)
-  {prefix}al   (n) Show log (pi.nvim)
-  {prefix}aS   (n) Status: backends + selection
+  {prefix}<Space>  (n)   Quick Action Palette
+  {prefix}t        (n/t) Toggle persistent agent TUI
+  {prefix}i        (n)   Toggle inline FIM ghost-text completion
+  {prefix}a        (n)   Ask about current buffer
+
+Insert-mode FIM mappings (`completion.keymap`):
+  <Tab>            (i)   Accept full ghost suggestion (yields to cmp/blink/PUM)
+  <C-Right>        (i)   Accept next word
+  <M-Right>        (i)   Accept next line
+  <C-e>            (i)   Dismiss ghost suggestion
+  <M-\>            (i)   Manual trigger
+  {prefix}a        (x)   Send visual selection (inline if pi.nvim, else TUI)
+  {prefix}v        (x)   Send visual selection to TUI
+  {prefix}m        (n)   Change model (session-cached catalog)
+  {prefix}h        (n)   Change thinking level
+  {prefix}p        (n)   Providers, OAuth/API key, Ollama/LM Studio presets
+  {prefix}r        (n)   Resume session
+  {prefix}R        (n)   Continue last session
+  {prefix}S        (n)   Floating status card
+  {prefix}c/s/l    (n)   Cancel / toggle session / log (only with pi.nvim)
 
 CONFIGURATION                                   *pi-agent-config*
 
-All options (deep-merged over defaults):
-
-  agents.binaries    string[]  probed in order (default gentle-shell, pi, agy)
-  agents.backend     string?   force a backend by name or path
-  agents.extra_args  string[]  appended to every TUI command
-  agents.models_json string?   custom models.json path
-  pi_nvim.enabled    boolean   configure pablopunk/pi.nvim when installed
-  pi_nvim.opts       table     forwarded to require("pi").setup()
-  theme.enabled      boolean   pink floating theme
-  terminal.width     number    float width fraction (default 0.86)
-  terminal.height    number    float height fraction (default 0.84)
-  terminal.border    string    float border (default "rounded")
-  keys.prefix        string    keymap prefix (default "<leader>a")
-
-STATE                                           *pi-agent-state*
-
-When pi.nvim is not installed, provider/model/thinking selections persist in
-`stdpath("data")/pi-agent/state.json`. When pi.nvim is installed, its config is
-the source of truth.
+  agents.binaries          string[]  probed in order (gentle-shell, pi, agy)
+  agents.backend           string?   force a backend by name or path
+  agents.extra_args        string[]  appended to every TUI command
+  agents.models_json       string?   custom models.json path
+  theme.enabled            boolean   apply floating window highlight links
+  theme.preset             string    "auto" (system/colorscheme) | "rose"
+  ui.icons                 boolean   semantic Nerd Font icons (default true)
+  ui.picker                string    "float" (built-in) | "system"
+  ui.border                string    border style (default "rounded")
+  context.diagnostics      boolean   include LSP diagnostics in context
+  terminal.provider        string    "native" (default) | "snacks"
+  terminal.layout          string    "float" | "right" | "bottom"
+  terminal.width           number    float width ratio (default 0.86)
+  terminal.height          number    float height ratio (default 0.84)
+  terminal.reuse_session   boolean   send prompts to running TUI via chansend
+  keys.enabled             boolean   enable default keymaps (default true)
+  keys.prefix              string    keymap prefix (default "<leader>a")
+  keys.show_unavailable    boolean   bind pi.nvim keys even when absent
+  keys.mappings            table     per-action key suffix or false to disable
 
  vim:tw=78:ts=8:ft=help:norl:

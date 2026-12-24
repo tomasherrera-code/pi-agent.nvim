@@ -1,8 +1,10 @@
--- Headless smoke test for pi-agent.nvim.
+-- Headless test suite for pi-agent.nvim.
 -- Run: nvim --headless -u NONE -i NONE --cmd "set rtp^=." -c "luafile tests/smoke.lua"
 -- Exits 0 with "SMOKE OK" on success, non-zero on failure.
 
 local failures = {}
+local tmp_state = vim.fn.tempname() .. ".json"
+vim.env.PI_AGENT_STATE_FILE = tmp_state
 
 local function check(name, fn)
   local ok, err = pcall(fn)
@@ -11,15 +13,68 @@ local function check(name, fn)
   end
 end
 
--- 1. Plugin loads and setup runs without a UI, snacks, or pi.nvim installed.
-check("setup", function()
+-- 1. Plugin loads and setup runs with minimalist adaptive defaults.
+check("setup_defaults", function()
+  vim.g.mapleader = " "
   require("pi_agent").setup({})
+  local cfg = require("pi_agent.config").current
+  assert(cfg.theme.preset == "auto", "default theme.preset must be 'auto'")
+  assert(cfg.ui.icons == true, "default ui.icons must be true")
+  assert(cfg.terminal.layout == "float", "default terminal.layout must be 'float'")
 end)
 
--- 2. All user commands are registered.
+-- 2. Adaptive theme links to system/colorscheme highlight groups; rose preset keeps custom palette.
+check("adaptive_theme", function()
+  local theme = require("pi_agent.theme")
+  theme.apply()
+  local hl_norm = vim.api.nvim_get_hl(0, { name = "PiAgentFloatNormal", link = true })
+  local hl_border = vim.api.nvim_get_hl(0, { name = "PiAgentFloatBorder", link = true })
+  assert(hl_norm.link == "NormalFloat", "auto theme must link PiAgentFloatNormal -> NormalFloat")
+  assert(hl_border.link == "FloatBorder", "auto theme must link PiAgentFloatBorder -> FloatBorder")
+
+  require("pi_agent.config").current.theme.preset = "rose"
+  theme.apply()
+  local rose_norm = vim.api.nvim_get_hl(0, { name = "PiAgentFloatNormal", link = true })
+  assert(rose_norm.link == nil and rose_norm.bg ~= nil, "rose preset must set explicit bg color")
+
+  require("pi_agent.config").current.theme.preset = "auto"
+  theme.apply()
+end)
+
+-- 3. Semantic icons match every option and respect ui.icons = false.
+check("icons", function()
+  local icons = require("pi_agent.icons")
+  for _, key in ipairs({
+    "agent",
+    "ask",
+    "selection",
+    "model",
+    "thinking",
+    "providers",
+    "resume",
+    "continue",
+    "status",
+    "menu",
+  }) do
+    local ic = icons.get(key)
+    assert(type(ic) == "string" and #ic > 0, "missing icon for " .. key)
+  end
+  for _, lvl in ipairs({ "off", "minimal", "low", "medium", "high", "xhigh" }) do
+    local ic = icons.thinking_level(lvl)
+    assert(type(ic) == "string" and #ic > 0, "missing thinking icon for " .. lvl)
+  end
+
+  require("pi_agent.config").current.ui.icons = false
+  assert(icons.get("model") == "", "icons.get must return empty string when ui.icons=false")
+  assert(icons.prefix("model") == "", "icons.prefix must return empty string when ui.icons=false")
+  require("pi_agent.config").current.ui.icons = true
+end)
+
+-- 4. Unified :Pi command with subcommand completion + all 9 legacy :PiAgent* commands exist.
 check("commands", function()
   local cmds = vim.api.nvim_get_commands({ builtin = false })
   for _, name in ipairs({
+    "Pi",
     "PiAgent",
     "PiAgentToggle",
     "PiAgentResume",
@@ -32,39 +87,120 @@ check("commands", function()
   }) do
     assert(cmds[name], "missing command: " .. name)
   end
+
+  local completions = vim.fn.getcompletion("Pi ", "cmdline")
+  local set = {}
+  for _, c in ipairs(completions) do
+    set[c] = true
+  end
+  for _, sub in ipairs({ "toggle", "ask", "send", "models", "thinking", "providers", "resume", "continue", "status" }) do
+    assert(set[sub], "missing :Pi subcommand completion: " .. sub)
+  end
 end)
 
--- 3. Keymaps are registered in normal mode (matched by description).
+-- 5. Keymaps carry semantic icons, visual maps exist without pi.nvim, and dead pi.nvim maps are omitted.
 check("keymaps", function()
-  local expected = {
-    "pi-agent: Preguntar al agente (buffer)",
-    "pi-agent: Alternar terminal del agente",
-    "pi-agent: Reanudar sesión",
-    "pi-agent: Cambiar modelo",
-    "pi-agent: Estado de backends y selección",
-  }
-  local descs = {}
+  local n_maps = {}
   for _, m in ipairs(vim.api.nvim_get_keymap("n")) do
-    if m.desc then
-      descs[m.desc] = true
-    end
+    n_maps[m.lhs] = m.desc or ""
   end
-  for _, desc in ipairs(expected) do
-    assert(descs[desc], "missing keymap desc: " .. desc)
+  for _, lhs in ipairs({ " aa", " at", " am", " ah", " ap", " ar", " aR", " aS", " a " }) do
+    assert(n_maps[lhs], "missing normal keymap: '" .. lhs .. "'")
+    assert(n_maps[lhs]:find("pi%-agent:"), "keymap desc missing prefix for '" .. lhs .. "'")
   end
+  -- Without pi.nvim installed in -u NONE, dead pi.nvim-only maps must not clutter keymaps.
+  for _, dead in ipairs({ " ac", " as", " al" }) do
+    assert(n_maps[dead] == nil, "dead pi.nvim keymap should be omitted when pi.nvim is absent: '" .. dead .. "'")
+  end
+
+  local x_maps = {}
+  for _, m in ipairs(vim.api.nvim_get_keymap("x")) do
+    x_maps[m.lhs] = m.desc or ""
+  end
+  assert(x_maps[" aa"], "missing visual keymap ' aa'")
+  assert(x_maps[" av"], "missing visual keymap ' av'")
 end)
 
--- 4. Backend detection finds at least the probe list behavior (no crash),
---    and cmd() always returns a non-empty argv starting with a string.
-check("agents", function()
+-- 6. Native floating terminal opens, toggles hide, and toggles re-show same buffer without snacks.nvim.
+check("native_floating_terminal", function()
+  local terminal = require("pi_agent.terminal")
+  terminal.toggle({ "sh", "-c", "sleep 5" }, { title = "test" })
+  local st1 = terminal.state()
+  assert(st1.buf and vim.api.nvim_buf_is_valid(st1.buf), "terminal buffer must be valid")
+  assert(st1.win and vim.api.nvim_win_is_valid(st1.win), "terminal window must be open")
+  local win_cfg = vim.api.nvim_win_get_config(st1.win)
+  assert(win_cfg.relative == "editor", "terminal must open as a floating window without snacks.nvim")
+  local first_buf = st1.buf
+
+  -- Second toggle hides the float while keeping buffer/process alive.
+  terminal.toggle({ "sh", "-c", "sleep 5" }, { title = "test" })
+  local st2 = terminal.state()
+  assert(st2.win == nil or not vim.api.nvim_win_is_valid(st2.win), "second toggle must hide window")
+  assert(st2.buf == first_buf and terminal.is_running(), "process must remain alive when hidden")
+
+  -- Third toggle re-opens the exact same buffer.
+  terminal.toggle({ "sh", "-c", "sleep 5" }, { title = "test" })
+  local st3 = terminal.state()
+  assert(st3.buf == first_buf, "third toggle must reuse persistent buffer")
+  assert(st3.win and vim.api.nvim_win_is_valid(st3.win), "third toggle must show float again")
+
+  terminal.reset()
+  assert(not terminal.is_running(), "terminal.reset() must stop running session")
+end)
+
+-- 7. Native context extraction works without pi.nvim.
+check("native_context", function()
+  local context = require("pi_agent.context")
+  local buf = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_buf_set_name(buf, "/tmp/pi_agent_smoke_sample.lua")
+  vim.bo[buf].filetype = "lua"
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
+    "local x = 1",
+    "local y = 2",
+    "return x + y",
+  })
+  vim.api.nvim_set_current_buf(buf)
+  vim.api.nvim_buf_set_mark(buf, "<", 1, 0, {})
+  vim.api.nvim_buf_set_mark(buf, ">", 2, 10, {})
+
+  local sel = context.selection_from_marks(buf)
+  assert(sel and sel.start_line == 1 and sel.end_line == 2, "selection line range mismatch")
+  assert(sel.text:find("local x = 1", 1, true) and sel.text:find("local y = 2", 1, true), "selection text mismatch")
+
+  local formatted = context.format_selection_prompt(buf, sel, "Explain this")
+  assert(formatted:find("Explain this", 1, true), "prompt missing from formatted selection")
+  assert(formatted:find("L1-L2", 1, true), "line range missing from formatted selection")
+  assert(formatted:find("```lua", 1, true), "fenced filetype block missing")
+  vim.api.nvim_buf_delete(buf, { force = true })
+end)
+
+-- 8. Backend CLI command builder guards --provider without --model.
+check("agents_cmd", function()
   local agents = require("pi_agent.agents")
-  local detected = agents.detect()
-  assert(type(detected) == "table", "detect() must return a table")
-  local cmd = agents.cmd()
-  assert(type(cmd) == "table" and #cmd >= 1 and type(cmd[1]) == "string", "cmd() must return argv")
+  local state = require("pi_agent.state")
+  local prev_p, prev_m = state.get("provider"), state.get("model")
+
+  state.set("provider", "antigravity")
+  state.set("model", nil)
+  local cmd_no_model = agents.cmd()
+  for _, arg in ipairs(cmd_no_model) do
+    assert(arg ~= "--provider", "--provider must not be passed without --model")
+  end
+
+  state.set("model", "gemini-4-carbon")
+  local cmd_with_model = agents.cmd()
+  local has_p, has_m = false, false
+  for _, arg in ipairs(cmd_with_model) do
+    if arg == "--provider" then has_p = true end
+    if arg == "--model" then has_m = true end
+  end
+  assert(has_p and has_m, "--provider and --model must both be passed when model is set")
+
+  state.set("provider", prev_p)
+  state.set("model", prev_m)
 end)
 
--- 5. State round-trip through the persisted store.
+-- 9. State round-trip through persisted store.
 check("state", function()
   local state = require("pi_agent.state")
   state.set("__smoke", "ok")
@@ -72,6 +208,215 @@ check("state", function()
   state.set("__smoke", nil)
 end)
 
+-- 10. Healthcheck runs cleanly.
+check("health", function()
+  local health = require("pi_agent.health")
+  assert(type(health.check) == "function", "health.check must be a function")
+  health.check()
+end)
+
+-- 11. Phase 1 modular tree loads cleanly.
+check("phase1_layout", function()
+  assert(vim.fn.filereadable("plugin/pi_agent.lua") == 1, "missing plugin/pi_agent.lua")
+  for _, mod in ipairs({
+    "pi_agent.api",
+    "pi_agent.api.sse",
+    "pi_agent.api.adapters.openai",
+    "pi_agent.api.adapters.gemini",
+    "pi_agent.context.fim",
+    "pi_agent.ui.ghost",
+    "pi_agent.ui.input",
+    "pi_agent.completion",
+    "pi_agent.agent",
+  }) do
+    local ok, loaded = pcall(require, mod)
+    assert(ok and type(loaded) == "table", "failed loading module " .. mod .. ": " .. tostring(loaded))
+  end
+end)
+
+-- 12. Stateful SSE line parser handles arbitrary mid-line TCP chunk splits and CRLF.
+check("sse_chunk_parser", function()
+  local sse = require("pi_agent.api.sse")
+  local payloads = {}
+  local done_count = 0
+  local parser = sse.new_parser(function(data)
+    table.insert(payloads, data)
+  end, function()
+    done_count = done_count + 1
+  end)
+
+  parser:feed(": keep-alive\r\ndata: {\"delta\":")
+  parser:feed("\"hel\"}\r\ndata: {\"delta\":\"lo\"}\n")
+  parser:feed("event: message\ndata: [DO")
+  parser:feed("NE]\r\n")
+  parser:flush()
+
+  assert(#payloads == 2, "expected 2 SSE data payloads, got " .. tostring(#payloads))
+  assert(vim.json.decode(payloads[1]).delta == "hel", "chunk 1 mismatch")
+  assert(vim.json.decode(payloads[2]).delta == "lo", "chunk 2 mismatch")
+  assert(done_count == 1, "expected [DONE] signal once")
+end)
+
+-- 13. FIM context collector extracts prefix, suffix, filetype, and recent buffer context.
+check("fim_context_builder", function()
+  local fim = require("pi_agent.context.fim")
+  local helper_buf = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_buf_set_name(helper_buf, "/tmp/pi_fim_helper.lua")
+  vim.bo[helper_buf].filetype = "lua"
+  vim.api.nvim_buf_set_lines(helper_buf, 0, -1, false, { "local function helper(a, b) return a + b end" })
+
+  local buf = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_buf_set_name(buf, "/tmp/pi_fim_target.lua")
+  vim.bo[buf].filetype = "lua"
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
+    "local res = helper(",
+    "return res",
+  })
+  vim.api.nvim_set_current_buf(buf)
+  vim.api.nvim_win_set_cursor(0, { 1, 19 })
+
+  local ctx = fim.collect(buf, 1, 19)
+  assert(ctx.filetype == "lua", "filetype mismatch")
+  assert(ctx.prefix:find("local res = helper(", 1, true), "prefix missing cursor line")
+  assert(ctx.suffix:find("return res", 1, true), "suffix missing following line")
+  assert(ctx.recent_context:find("helper(a, b)", 1, true), "recent buffer snippet missing")
+
+  vim.api.nvim_buf_delete(buf, { force = true })
+  vim.api.nvim_buf_delete(helper_buf, { force = true })
+end)
+
+-- 14. End-to-end loopback curl SSE streaming, :kill() cancellation, ghost extmarks,
+--     word-by-word accept, cmp fallback guard, full multiline accept, and dismiss.
+check("fim_e2e_sse_streaming_and_cancel", function()
+  local completion = require("pi_agent.completion")
+  local ghost = require("pi_agent.ui.ghost")
+  local cfg = require("pi_agent.config").current
+
+  local py_server = [[
+import http.server, socketserver, sys, time, json
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args): pass
+    def do_POST(self):
+        auth = self.headers.get("Authorization", "")
+        length = int(self.headers.get("Content-Length", "0"))
+        _ = self.rfile.read(length)
+        if auth != "Bearer smoke-secret-token":
+            self.send_response(401)
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        if self.path.endswith("/slow"):
+            self.wfile.write(b'data: {"choices":[{"delta":{"content":"stale"}}]}\n\n')
+            self.wfile.flush()
+            time.sleep(4)
+            return
+        chunks = [
+            b'data: {"choices":[{"delta":{"co',
+            b'ntent":"world)"}}]}\r\n\r\n',
+            b'data: {"choices":[{"delta":{"content":"\\n  return true"}}]}\n\n',
+            b'data: [DONE]\n\n',
+        ]
+        for c in chunks:
+            self.wfile.write(c)
+            self.wfile.flush()
+            time.sleep(0.02)
+
+httpd = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+httpd.daemon_threads = True
+print("PORT=" + str(httpd.server_address[1]), flush=True)
+httpd.serve_forever()
+]]
+
+  local port = nil
+  local srv = vim.system({ "python3", "-u", "-c", py_server }, {
+    text = true,
+    stdout = function(_, data)
+      if data and not port then
+        local p = data:match("PORT=(%d+)")
+        if p then
+          port = tonumber(p)
+        end
+      end
+    end,
+  })
+
+  local ok_srv = vim.wait(3000, function() return port ~= nil end, 20)
+  assert(ok_srv and port, "local mock SSE server failed to bind")
+
+  local prev_ve = vim.o.virtualedit
+  vim.o.virtualedit = "onemore"
+  local ok_run, run_err = pcall(function()
+    local buf = vim.api.nvim_create_buf(true, false)
+    vim.api.nvim_buf_set_name(buf, "/tmp/pi_fim_e2e.lua")
+    vim.bo[buf].filetype = "lua"
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "print(" })
+    vim.api.nvim_set_current_buf(buf)
+    vim.api.nvim_win_set_cursor(0, { 1, 6 })
+
+    -- Point completion to local slow endpoint first, then cancel by superseding with fast /v1.
+    cfg.completion.enabled = true
+    cfg.completion.provider = "custom_test"
+    cfg.api.providers.custom_test = {
+      api_type = "openai",
+      endpoint = string.format("http://127.0.0.1:%d/slow", port),
+      model = "mock-fim",
+      api_key = function() return "smoke-secret-token" end,
+    }
+
+    completion.trigger({ immediate = true })
+    local started_slow = vim.wait(1500, function() return completion.is_inflight() end, 15)
+    assert(started_slow, "slow SSE request did not start")
+
+    -- Supersede immediately: must :kill() slow curl and stream from fast endpoint.
+    cfg.api.providers.custom_test.endpoint = string.format("http://127.0.0.1:%d/v1/chat/completions", port)
+    completion.trigger({ immediate = true })
+
+    local arrived = vim.wait(3000, function()
+      return ghost.has_suggestion(buf) and not completion.is_inflight()
+    end, 20)
+    assert(arrived, "FIM ghost suggestion did not finish streaming")
+    assert(ghost.current_text() == "world)\n  return true", "unexpected ghost text: " .. tostring(ghost.current_text()))
+
+    local marks = vim.api.nvim_buf_get_extmarks(buf, ghost.namespace(), 0, -1, { details = true })
+    assert(#marks == 1, "expected 1 ghost extmark")
+    assert(marks[1][4].virt_text and marks[1][4].virt_lines, "expected both inline virt_text and multiline virt_lines")
+
+    -- Word-by-word accept (<C-Right>): consumes 'world', leaves ')\n  return true'.
+    assert(completion.accept_word() == true, "accept_word should return true")
+    assert(vim.api.nvim_buf_get_lines(buf, 0, -1, false)[1] == "print(world", "line after accept_word mismatch")
+    assert(ghost.current_text() == ")\n  return true", "remaining ghost text mismatch: " .. tostring(ghost.current_text()))
+
+    -- nvim-cmp popup visibility must prevent <Tab> hijack.
+    package.loaded["cmp"] = { visible = function() return true end }
+    assert(completion.should_yield_to_menu() == true, "must yield when nvim-cmp menu is visible")
+    package.loaded["cmp"] = nil
+
+    -- Full accept (<Tab>): inserts remaining multiline completion and clears ghost extmarks.
+    assert(completion.accept() == true, "accept should return true")
+    local final_lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+    assert(#final_lines == 2 and final_lines[1] == "print(world)" and final_lines[2] == "  return true", "multiline accept mismatch")
+    assert(not ghost.has_suggestion(buf), "ghost suggestion must be cleared after accept")
+
+    -- Dismiss clears rendered ghost text without mutating buffer.
+    ghost.render(buf, 2, 13, " -- trailing")
+    assert(ghost.has_suggestion(buf), "manual ghost render failed")
+    completion.dismiss()
+    assert(not ghost.has_suggestion(buf), "dismiss failed to clear ghost text")
+
+    vim.api.nvim_buf_delete(buf, { force = true })
+  end)
+  vim.o.virtualedit = prev_ve
+
+  pcall(function() srv:kill(9) end)
+  if not ok_run then
+    error(run_err)
+  end
+end)
+
+vim.fn.delete(tmp_state)
 if #failures > 0 then
   io.stderr:write("SMOKE FAIL\n  - " .. table.concat(failures, "\n  - ") .. "\n")
   vim.cmd("cquit 1")

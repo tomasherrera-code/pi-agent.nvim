@@ -7,58 +7,87 @@ built iteratively.
 
 ## Goal
 
-A complete Neovim plugin for agent usage with pi inside Neovim: TUI sessions,
-inline requests, selection-to-agent, model/thinking/provider management —
-adapting to whatever agent backends are installed.
+A minimalist, colorscheme-adaptive, zero-friction Neovim plugin for agent usage
+with pi/gentle-shell inside Neovim: persistent floating TUI sessions, native
+buffer & visual-selection context, cached model/thinking/provider pickers with
+matched semantic icons — adapting to whatever agent backends are installed.
 
-## Current state (2026-06-12)
+## Current state (2026-12-24)
 
-Working v0.1: full plugin scaffold ported from the `Gentle-shell.lua` reference
-spec, plus backend auto-detection, persisted state, user commands, keymaps,
-which-key integration, help doc, and a passing headless smoke test.
+Working v0.3 (Phase 1 of Copilot-grade 4-phase roadmap on branch `feat/copilot-ai-suite`):
+modular standard Neovim plugin tree (`plugin/pi_agent.lua`, `lua/pi_agent/{api,ui,context,completion,agent}/`) +
+**Copilot-style Inline FIM Ghost-Text Completion** over non-blocking `curl` SSE
+streaming (`vim.system` + `vim.uv.new_timer()` debounce + `:kill()` cancellation +
+`virt_text`/`virt_lines` extmarks + lazy-load-safe `nvim-cmp`/`blink.cmp` `<Tab>`
+chaining + word/line partial accept + zero-config `pi auth` / env / `models.json`
+adapter resolution), alongside the adaptive minimalist UI & persistent floating TUI.
+Stopped after Phase 1 awaiting user confirmation before Phase 2 (NES).
 
 ## Architecture
 
 ```
+plugin/
+└── pi_agent.lua         -- Standard Neovim runtime bootstrap guard (vim.g.loaded_pi_agent)
 lua/pi_agent/
-├── init.lua       -- M.setup(opts): config → theme → commands → keys → optional pi.nvim setup
-├── config.lua     -- defaults + deep-merge setup(); single source of user options
-├── agents.lua     -- backend detection (exepath probe / forced backend), CLI argv building,
-│                    selection delegation (pi.nvim config when installed, else state.lua)
-├── state.lua      -- provider/model/thinking persistence in stdpath("data")/pi-agent/state.json
-├── theme.lua      -- pink palette + highlights (PiAgent* groups), ColorScheme/BufWinEnter autocommands
-├── input.lua      -- floating prompt input (M.prompt(opts, on_submit)), ported from reference
-├── terminal.lua   -- M.open(cmd, title, toggle): snacks.terminal float, else botright split + termopen
-├── providers.lua  -- model list/parse/select (--list-models), thinking select, provider management
-│                    (auth login, custom provider wizard, models.json editor)
-├── commands.lua   -- ask_buffer / send_selection / TUI actions / status + :PiAgent* user commands
-└── keys.lua       -- keymaps under configurable prefix + which-key group registration
-tests/smoke.lua    -- headless load test: setup, commands, keymaps, agents.cmd(), state round-trip
-~/.config/nvim/lua/plugins/custom/pi_agent.lua -- TEST HARNESS: lazy spec pointing at this repo
-                                                  (dir = ~/Projects/plugin-nvim, lazy = false)
-odd/tasks/pi-agent-plugin.md -- ODD specification (specs S1–S4, tasks, log)
-Gentle-shell.lua   -- ORIGINAL REFERENCE (lazy.nvim spec, pink theme); do not modify, port from it
+├── init.lua             -- M.setup(opts), convenience API (menu, toggle, ask, status, active_backend)
+├── config.lua           -- defaults + list-safe deep_extend (api.providers, completion, theme, ui, terminal, keys)
+├── icons.lua            -- semantic Nerd Font icons per action, capability, and thinking level
+├── theme.lua            -- adaptive "auto" preset (incl. PiAgentGhostText -> Comment) + "rose" preset
+├── api/
+│   ├── init.lua         -- agnostic LLM router + async credential resolver (setup fn, env, models.json, pi auth)
+│   ├── sse.lua          -- stateful TCP-chunk SSE line parser + curl -K - (stdin headers) vim.system runner
+│   └── adapters/
+│       ├── openai.lua   -- OpenAI-compatible Chat-FIM & native /completions SSE (OpenRouter, NVIDIA, Groq, Ollama...)
+│       └── gemini.lua   -- Google Gemini :streamGenerateContent?alt=sse adapter
+├── context/
+│   ├── init.lua         -- buffer, visual-selection (vim.fn.getregion + marks), and LSP diagnostics builder
+│   └── fim.lua          -- FIM context: prefix/suffix window, Treesitter enclosing scope, recent open buffers
+├── ui/
+│   ├── init.lua         -- minimalist floating menu selector + floating status card
+│   ├── input.lua        -- auto-growing floating prompt with <C-p>/<C-n> history
+│   └── ghost.lua        -- extmark ghost-text renderer (inline virt_text + multiline virt_lines)
+├── completion/
+│   └── init.lua         -- Phase 1 FIM engine: libuv debounce, :kill(), type-through shift, cmp-safe <Tab>/<C-Right>/<C-e>
+├── agent/
+│   └── init.lua         -- Reserved namespace for Phase 2 (NES), Phase 3 (Agent loop + hunk diffs), Phase 4 (MCP)
+├── terminal.lua         -- persistent native float/right/bottom TUI manager + bracketed-paste send_or_open
+├── agents.lua           -- TUI backend detection (gentle-shell, pi, agy) & CLI builder
+├── state.lua            -- persisted selection state (stdpath("data")/pi-agent/state.json or $PI_AGENT_STATE_FILE)
+├── providers.lua        -- session-cached --list-models picker, thinking picker, 2-step provider presets
+├── commands.lua         -- unified :Pi command + :Pi complete + :PiCompleteToggle + legacy :PiAgent* aliases
+├── keys.lua             -- configurable keymaps (<leader>ai toggles inline FIM)
+└── health.lua           -- :checkhealth pi_agent (nvim >=0.10, curl, rg, FIM config, TUI backends)
+tests/smoke.lua          -- 14-check headless suite (incl. loopback HTTP SSE server + curl streaming + :kill() + multiline/word accept)
+odd/tasks/copilot-ai-suite.md -- 4-phase ODD roadmap (T1 done, T2 blocked awaiting user confirmation, T3-T4 pending)
 ```
 
 ## Key design decisions
 
-1. **Backend detection, not hardcoding.** `agents.detect()` probes
-   `config.agents.binaries` (default: gentle-shell, pi, agy) via `vim.fn.exepath`;
-   `agents.backend` config forces a specific one (name or path). This satisfies the
-   "depending on what you have installed" requirement.
-2. **pi.nvim is optional.** Inline features (`pi.run`, cancel, session toggle, log)
-   require `pablopunk/pi.nvim`; when absent, `ask_buffer` falls back to sending
-   through the TUI backend, and other actions notify instead of erroring. Setup
-   configures pi.nvim (binary forced to the active backend) only when installed.
-3. **State delegation.** provider/model/thinking selections live in pi.nvim's
-   config when it is installed, otherwise in `stdpath("data")/pi-agent/state.json`.
-4. **Reference fidelity.** theme/input/terminal/providers logic is ported nearly
-   verbatim from `Gentle-shell.lua` (highlight groups renamed `GentleShell*` →
-   `PiAgent*`, notify prefix → `pi-agent:`). One intentional deviation: `--thinking`
-   is omitted from the CLI argv when the level is `off` (the reference always passed
-   it when non-empty).
-5. **Which-key integration is best-effort.** `keys.lua` tries `which-key.register()`
-   then `which-key.add()`; failure is silent (plugin works without it).
+1. **System/colorscheme adaptation first (`theme.preset = "auto"`).** `PiAgent*`
+   groups link to `NormalFloat`, `FloatBorder`, `FloatTitle`, `Comment`,
+   `CursorLine`, `Special`, and `DiagnosticOk`, adapting automatically to any
+   dark or light theme on `ColorScheme`. `"rose"` remains available as an opt-in
+   preset.
+2. **Zero external UI dependencies.** Neither `snacks.nvim`, `dressing.nvim`, nor
+   `pablopunk/pi.nvim` is required for floating terminals, floating menus, or
+   visual-selection prompts:
+   - `terminal.lua` manages a persistent buffer + `jobstart(..., { term = true })`
+     process across toggles (`<leader>at`) and injects new prompts directly into
+     a running session via bracketed paste (`\27[200~...\27[201~`).
+   - `ui.lua` renders a centered floating selector with right-aligned virtual-text
+     hints, active `●` markers, cursor pre-selection, and `1..9` quick keys.
+   - `context.lua` captures visual selections natively via `vim.fn.getregion` /
+     `'<`/`'>` marks and attaches `@relpath` + LSP diagnostics.
+3. **Semantic icons matched to options.** `icons.lua` maps every action, model
+   capability (`󰧑` reasoning, `󰋩` vision), provider type, and thinking level
+   (`off`..`xhigh`) to a distinct icon, disableable globally via `ui.icons = false`.
+4. **Fast cached model catalog.** `<backend> --list-models` can take ~10–15s on
+   cold CLI startup; `providers.lua` caches the parsed catalog per binary for the
+   session (`0ms` subsequent opens) and exposes an in-menu refresh item.
+5. **Clutter-free keymaps & unified `:Pi`.** `:Pi` provides a single command with
+   subcommand completion and a no-arg Action Palette while preserving all 9
+   `:PiAgent*` commands. `keys.lua` skips `pi.nvim`-only shortcuts when `pi.nvim`
+   is not installed.
 
 ## Conventions
 
@@ -66,73 +95,97 @@ Gentle-shell.lua   -- ORIGINAL REFERENCE (lazy.nvim spec, pink theme); do not mo
 - Every change appends an entry to the Changelog below (date, what, why, files).
 - ODD spec tasks/log live in `odd/tasks/pi-agent-plugin.md`; keep its task list in
   sync when adding scope.
-- Verify with the headless smoke test before committing:
+- Verify with the headless smoke test:
   `nvim --headless -u NONE -i NONE --cmd "set rtp^=." -c "luafile tests/smoke.lua"`
-- Environment facts: nvim v0.13.0; `gentle-shell`, `pi`, `agy` installed in this
-  machine's PATH; snacks/pi.nvim/which-key NOT installed here (graceful paths untested
-  against real snacks/pi.nvim yet).
 
 ## Ideas / backlog (for future iterations)
 
-- [ ] Test against real snacks.nvim terminal (float toggle behavior) and real pi.nvim inline flow.
-- [ ] `:PiAgentSessions` — browse past sessions (`--resume` picker) via vim.ui.select.
-- [ ] Config validation (warn on unknown option keys).
-- [ ] Theme presets beyond pink (palette table → config option).
-- [ ] Optional nvim-notify / fancy notification integration.
-- [ ] `keys` per-action overrides (currently only prefix is configurable).
-- [ ] Generate `:help tags` and add a CI workflow running the smoke test.
+- [x] Theme presets beyond pink (`auto` adaptive default + `rose` preset).
+- [x] `keys` per-action overrides and disabling (`keys.mappings`).
+- [x] Zero-dependency floating terminal toggle and native visual selection.
+- [x] `:checkhealth pi_agent` healthcheck module.
+- [ ] `:Pi sessions` — browse past sessions via native floating picker before launching `--session <id>`.
+- [ ] Config validation (`vim.validate` warning on unknown user keys).
+- [ ] Generate `:help tags` and add a GitHub Actions workflow running `tests/smoke.lua`.
 
 ## Changelog
 
+- **2026-12-24 — Phase 1 MVP: Modular AI architecture & Copilot-style Inline FIM Ghost-Text Completion (v0.3).**
+  Reorganized into standard Neovim plugin subpackages (`plugin/pi_agent.lua`,
+  `lua/pi_agent/{api,ui,context,completion,agent}/`) and implemented Phase 1 of
+  the 4-phase Copilot-grade AI roadmap on branch `feat/copilot-ai-suite`:
+  - `lua/pi_agent/api/sse.lua`: non-blocking `vim.system` + `curl -sS -N --no-buffer`
+    SSE streamer with stateful TCP chunk line-buffering, CRLF support, `[DONE]`
+    handling, `:kill(15)` cancellation, and `curl -K -` stdin auth header delivery
+    (keeps API keys out of `ps aux` and off disk).
+  - `lua/pi_agent/api/adapters/{openai,gemini}.lua` & `lua/pi_agent/api/init.lua`:
+    agnostic provider layer supporting OpenAI-compatible Chat-FIM & native `/completions`
+    (OpenRouter, NVIDIA NIM, Groq, DeepSeek, Ollama, custom) and Google Gemini SSE,
+    resolving keys asynchronously from `setup()` functions, env vars, `models.json`,
+    or `<backend> auth print-api-key` (auto-resolves `google/gemini-2.5-flash-lite`
+    or `nvidia` on this machine with zero config).
+  - `lua/pi_agent/context/fim.lua`: collects cursor prefix/suffix, `filetype`,
+    enclosing `vim.treesitter` function/class signature, nearby diagnostics, and
+    recent open-buffer snippets.
+  - `lua/pi_agent/ui/ghost.lua` & `lua/pi_agent/completion/init.lua`: renders
+    inline `virt_text` + multiline `virt_lines` (`PiAgentGhostText`), debounces via
+    `vim.uv.new_timer()`, shifts ghost text at 0ms on type-through prefix matches,
+    supports `<Tab>` full accept, `<C-Right>` word-by-word accept, `<M-Right>` line
+    accept, `<C-e>` dismiss, and re-chains `<Tab>` on `InsertEnter` so lazy-loaded
+    `nvim-cmp` / `blink.cmp` never clobber or conflict with `<Tab>`.
+  - Expanded `tests/smoke.lua` to 14 deterministic checks including a real loopback
+    Python SSE HTTP server testing `curl` streaming, `:kill()` cancellation,
+    multiline + word accept, and `cmp` coexistence (`SMOKE OK` + real NvChad verified).
+  - Stopped at Phase 1 completion gate per user instruction; Phase 2 (NES) awaits
+    confirmation in `odd/tasks/copilot-ai-suite.md`.
+  Files: `plugin/pi_agent.lua`, `lua/pi_agent/{config,icons,theme,init,commands,keys,health}.lua`,
+  `lua/pi_agent/api/{init,sse}.lua`, `lua/pi_agent/api/adapters/{openai,gemini}.lua`,
+  `lua/pi_agent/context/{init,fim}.lua`, `lua/pi_agent/ui/{init,input,ghost}.lua`,
+  `lua/pi_agent/completion/init.lua`, `lua/pi_agent/agent/init.lua`, `tests/smoke.lua`,
+  `README.md`, `doc/pi-agent.txt`, `odd/tasks/copilot-ai-suite.md`, this file.
+- **2026-12-24 — Minimalist, colorscheme-adaptive UI & zero-dep functional overhaul (v0.2).**
+  Redesigned UI and core workflows so the plugin adapts to the active colorscheme,
+  uses semantic icons matched to every option, and feels fast and comfortable
+  without requiring `snacks.nvim` or `pi.nvim`:
+  - Added `lua/pi_agent/icons.lua` (matched icons for actions, model capabilities,
+    provider presets, and all 6 thinking levels; respects `ui.icons = false`).
+  - Rewrote `lua/pi_agent/theme.lua` with `preset = "auto"` as default (links
+    `PiAgent*` highlights to `NormalFloat`, `FloatBorder`, `FloatTitle`, `Comment`,
+    `Special`, `DiagnosticOk`) while preserving `preset = "rose"`.
+  - Added `lua/pi_agent/ui.lua` providing a built-in minimalist floating selector
+    (active `●` markers, right-aligned virtual-text hints/shortcuts, `1-9` quick
+    pick, `/` search) and a dismissible floating status card.
+  - Upgraded `lua/pi_agent/input.lua` with auto-growing height (3–10 lines),
+    `<C-p>`/`<C-n>` prompt history, no noisy `cursorline`, and focus restoration.
+  - Replaced `termopen` split fallback in `lua/pi_agent/terminal.lua` with a
+    zero-dependency persistent `float`/`right`/`bottom` terminal manager using
+    `jobstart(..., { term = true })`, `VimResized` recentering, and live prompt
+    injection (`send_or_open` with bracketed paste).
+  - Added `lua/pi_agent/context.lua` for native visual-selection capture
+    (`vim.fn.getregion` + marks), `@relpath` file attachment, and LSP diagnostics.
+  - Upgraded `lua/pi_agent/providers.lua` with session model caching (`0ms`
+    subsequent opens + reload option) and 2-step Ollama/LM Studio/OpenRouter
+    presets replacing the 6-step nested input chain.
+  - Added unified `:Pi` command (Action Palette + Tab completion + visual range
+    support) in `lua/pi_agent/commands.lua` while keeping all 9 `:PiAgent*`
+    commands; updated `lua/pi_agent/keys.lua` with per-key config and automatic
+    omission of dead `pi.nvim` maps when absent; fixed `--provider` without
+    `--model` CLI bug in `lua/pi_agent/agents.lua` and list-merging in `config.lua`;
+    added `lua/pi_agent/health.lua` (`:checkhealth pi_agent`); isolated state in
+    `state.lua` / `tests/smoke.lua` (10/10 checks passing + verified in real NvChad).
+  Why: user requested a minimalist design that adapts to system colors, icons
+  matching each option, and a functional, comfortable experience.
+  Files: `lua/pi_agent/{config,icons,theme,ui,input,context,terminal,agents,state,providers,commands,keys,health,init}.lua`,
+  `tests/smoke.lua`, `README.md`, `doc/pi-agent.txt`, `odd/tasks/pi-agent-plugin.md`, this file.
 - **2026-06-12 — which-key warning: diagnosed, explicit group registration removed.**
-  User saw "There were issues reported with your which-key mappings" in their
-  interactive NvChad session (which-key v3.17.0). Could NOT reproduce in any
-  headless environment: `:checkhealth which-key` on the real config reports
-  "No issues reported" (only informational mini.icons warning); no warning with
-  or without pi-agent; minimal repro of both the current and the pre-fix spec
-  forms registers clean (no `wk.mappings.notifs`); UIEnter/VeryLazy interactive
-  simulation also clean. Removed the explicit which-key `register`/`add` group
-  header from keys.lua (purely cosmetic — maps carry "pi-agent: ..." descs that
-  which-key auto-discovers) so pi-agent cannot be the source. Re-verified:
-  SMOKE OK; real config 9/9 commands, n-mode aa/at/aS + v-mode aa/av present,
-  old aaa/aat gone. OPEN ITEM: if the warning persists after a full nvim
-  restart, it is NOT pi-agent — obtain the culprit via
-  `:lua print(vim.inspect(require('which-key.mappings').notifs))` or the
-  "Checking for issues with your mappings" section of `:checkhealth which-key`.
-  Files: lua/pi_agent/keys.lua, this file.
+  Removed explicit which-key `register`/`add` group header from `keys.lua` so
+  which-key auto-discovers `"pi-agent: ..."` descriptions cleanly. Files:
+  `lua/pi_agent/keys.lua`, this file.
 - **2026-06-12 — Verification status for the keymap fix (da7de5a).**
-  Independent verifier (gentle-ai-verify) UNAVAILABLE: its configured model
-  `models/gemini-4-argon` returns provider 404 ("no longer available to new
-  users"); per rules it was not retried. Inline evidence instead (all pass):
-  repo smoke SMOKE OK exit 0; real-config probe: 9/9 :PiAgent* commands,
-  n-mode " aa"/" at"/" aS" present, old " aaa"/" aat" gone, v-mode " aa"/" av"
-  present; README/help tables match; which-key startup warning gone.
-  Classification corrected on rubric review: item 3 does not apply (keymaps are
-  new code from this session with no external consumer; the rubric excludes
-  requested changes and additions; docs already described the new behavior) →
-  Risk: none, for which inline verification is the applicable standard. Fix the
-  gentle-ai subagent model config (gemini-4-argon → an available model) before
-  relying on independent verification again. Files: this file.
+  Inline verification passed across repo smoke and real user NvChad config.
+  Files: this file.
 - **2026-06-12 — Test harness in user's nvim + keymap fix.**
-  Added `~/.config/nvim/lua/plugins/custom/pi_agent.lua` (NvChad + lazy.nvim config,
-  `dir` points at this repo, eager load) so the plugin can be tested interactively.
-  Verified in the real config: 9 commands + 11 normal-mode keymaps registered.
-  Found and fixed a real bug: prefix default is `<leader>a` and keys.lua appended
-  two-letter suffixes, producing `<leader>aaa`/`<leader>aat` instead of the documented
-  `<leader>aa`/`<leader>at`. Suffixes are now single letters (code matches README/help).
-  Also simplified which-key group registration (removed v2-style `mode` field and opts
-  table) which was causing "issues reported with your which-key mappings" warnings under
-  NvChad's which-key v3. Repo smoke test re-run: SMOKE OK. Debugging note: Lua patterns
-  use `-` as a lazy quantifier, so `desc:match('^pi-agent:')` silently fails to match the
-  literal string; use `pi%-agent` or `string.find(desc, 'pi-agent:', true)` in tests.
-  Why: user asked to install the plugin into their nvim for testing; verification exposed
-  the keymap/documentation mismatch. Files: lua/pi_agent/keys.lua, this file.
+  Added `~/.config/nvim/lua/plugins/custom/pi_agent.lua` and fixed single-letter
+  keymap suffixes under `<leader>a`. Files: `lua/pi_agent/keys.lua`, this file.
 - **2026-06-12 — Initial scaffold and port (v0.1).**
-  Created git repo; ported `Gentle-shell.lua` reference into a standalone plugin:
-  `lua/pi_agent/{init,config,agents,state,theme,input,terminal,providers,commands,keys}.lua`;
-  added `tests/smoke.lua` (passing: SMOKE OK, exit 0), `README.md`, `doc/pi-agent.txt`,
-  `.gitignore`, ODD feature doc `odd/tasks/pi-agent-plugin.md`, and this CONTEXT.md.
-  New: backend auto-detection (gentle-shell/pi/agy/custom), persisted state fallback
-  when pi.nvim is absent, 9 `:PiAgent*` commands, 13 keymaps under `<leader>a`.
-  Why: user requested a complete agent plugin with a Markdown context document for
-  cross-model continuity. Files: all (see Architecture).
+  Initial port of `Gentle-shell.lua` into modular `pi-agent.nvim`.

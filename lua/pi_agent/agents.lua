@@ -36,7 +36,15 @@ end
 --- Whether pablopunk/pi.nvim is installed (enables inline features).
 --- @return boolean
 function M.has_pi_nvim()
-  return pcall(require, "pi")
+  local ok = pcall(require, "pi")
+  return ok
+end
+
+--- Whether folke/snacks.nvim terminal is installed.
+--- @return boolean
+function M.has_snacks()
+  local ok, snacks = pcall(require, "snacks")
+  return ok and snacks.terminal ~= nil
 end
 
 --- Active backend: forced config, else the first detected executable.
@@ -70,7 +78,7 @@ function M.selection()
     provider = state.get("provider"),
     model = state.get("model"),
     thinking = state.get("thinking"),
-    source = "pi-agent state",
+    source = "pi-agent",
   }
 end
 
@@ -101,15 +109,16 @@ function M.set_thinking(level)
 end
 
 --- Build a CLI command for the active backend.
+--- Note: pi CLI requires `--model` whenever `--provider` is supplied.
 --- @param extra_args string[]|nil appended after backend flags
 --- @return string[]
 function M.cmd(extra_args)
   local cmd = { M.binary() }
   local sel = M.selection()
-  if sel.provider and sel.provider ~= "" then
-    vim.list_extend(cmd, { "--provider", sel.provider })
-  end
   if sel.model and sel.model ~= "" then
+    if sel.provider and sel.provider ~= "" then
+      vim.list_extend(cmd, { "--provider", sel.provider })
+    end
     vim.list_extend(cmd, { "--model", sel.model })
   end
   if sel.thinking and sel.thinking ~= "" and sel.thinking ~= "off" then

@@ -1,6 +1,6 @@
--- pi-agent.nvim — agent integration for Neovim.
--- Detects installed agent backends (gentle-shell, pi, agy, custom) and wires
--- TUI sessions, inline requests, model/thinking/provider management, and keymaps.
+-- pi-agent.nvim — minimalist, colorscheme-adaptive AI suite for Neovim.
+-- Phase 1: Copilot-style inline FIM ghost-text completion + persistent floating TUI,
+-- native buffer/visual-selection context, model/thinking/provider pickers, and unified `:Pi`.
 local config = require("pi_agent.config")
 local agents = require("pi_agent.agents")
 
@@ -9,9 +9,11 @@ local M = {}
 --- Setup the plugin.
 --- @param opts table|nil user overrides, deep-merged over defaults (see config.lua)
 function M.setup(opts)
+  vim.g.pi_agent_did_setup = true
   config.setup(opts)
 
   require("pi_agent.theme").setup()
+  require("pi_agent.completion").setup()
   require("pi_agent.commands").setup()
   require("pi_agent.keys").setup()
 
@@ -28,9 +30,25 @@ function M.setup(opts)
   end
 end
 
---- Convenience accessor for the active backend (name/path) or nil.
+--- Convenience accessor for the active TUI backend ({ name, path, forced }) or nil.
 function M.active_backend()
   return agents.active()
+end
+
+function M.menu()
+  require("pi_agent.commands").menu()
+end
+
+function M.toggle()
+  require("pi_agent.commands").toggle_tui()
+end
+
+function M.ask(prompt)
+  require("pi_agent.commands").ask_buffer(prompt)
+end
+
+function M.status()
+  require("pi_agent.commands").status()
 end
 
 return M

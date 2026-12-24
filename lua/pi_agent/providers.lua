@@ -1,8 +1,12 @@
--- Model / thinking / provider management, ported from the Gentle-shell.lua reference.
+-- Model, thinking, and provider management with cached model catalog and semantic icons.
 local agents = require("pi_agent.agents")
 local terminal = require("pi_agent.terminal")
+local icons = require("pi_agent.icons")
+local ui = require("pi_agent.ui")
 
 local M = {}
+
+local models_cache = {}
 
 local function parse_list_models(stdout)
   local entries = {}
@@ -29,338 +33,385 @@ local function parse_list_models(stdout)
   return entries
 end
 
---- Interactive model picker for the active backend.
-function M.select_model()
-  local bin = agents.binary()
-  vim.notify("pi-agent: cargando modelos disponibles...", vim.log.levels.INFO)
+function M.clear_cache()
+  models_cache = {}
+end
 
+local function show_model_picker(models, bin)
+  local sel = agents.selection()
+  local default_active = (not sel.model or sel.model == "")
+
+  local items = {
+    {
+      action = "select",
+      label = "Default del backend",
+      icon = "default",
+      hint = vim.fn.fnamemodify(bin, ":t"),
+      active = default_active,
+      provider = nil,
+      model = nil,
+    },
+  }
+
+  for _, entry in ipairs(models) do
+    local is_active = (sel.provider == entry.provider and sel.model == entry.model)
+      or ((not sel.provider or sel.provider == "") and sel.model == entry.model)
+    local badges = {}
+    if entry.context and entry.context ~= "-" then
+      table.insert(badges, entry.context)
+    end
+    if entry.thinking == "yes" then
+      local ic = icons.get("thinking")
+      table.insert(badges, ic ~= "" and ic or "think")
+    end
+    if entry.images == "yes" then
+      local ic = icons.get("vision")
+      table.insert(badges, ic ~= "" and ic or "img")
+    end
+    table.insert(items, {
+      action = "select",
+      label = entry.provider .. " / " .. entry.model,
+      icon = "model",
+      hint = table.concat(badges, "  "),
+      active = is_active,
+      provider = entry.provider,
+      model = entry.model,
+    })
+  end
+
+  table.insert(items, {
+    action = "refresh",
+    label = "Actualizar catálogo",
+    icon = "refresh",
+    hint = "reload",
+  })
+
+  ui.select(items, {
+    title = "Modelo",
+    icon = "model",
+  }, function(choice)
+    if not choice then
+      return
+    end
+    if choice.action == "refresh" then
+      models_cache[bin] = nil
+      M.select_model(true)
+      return
+    end
+    agents.set_provider_model(choice.provider, choice.model)
+    if choice.provider and choice.model then
+      ui.echo("model", string.format("Modelo activo: %s / %s", choice.provider, choice.model))
+    else
+      ui.echo("default", "Modelo: default del backend")
+    end
+  end)
+end
+
+--- Interactive model picker (cached in memory after first load for instant opening).
+--- @param force_refresh boolean|nil
+function M.select_model(force_refresh)
+  local bin = agents.binary()
+  if not force_refresh and models_cache[bin] then
+    show_model_picker(models_cache[bin], bin)
+    return
+  end
+
+  ui.echo("model", "Cargando modelos de " .. vim.fn.fnamemodify(bin, ":t") .. "...")
   vim.system({ bin, "--list-models" }, { text = true }, vim.schedule_wrap(function(res)
     if res.code ~= 0 then
       local err = vim.trim((res.stderr or "") .. "\n" .. (res.stdout or ""))
-      vim.notify("pi-agent: error al listar modelos: " .. err, vim.log.levels.ERROR)
+      ui.notify("Error al listar modelos: " .. err, vim.log.levels.ERROR)
       return
     end
 
     local models = parse_list_models(res.stdout)
     if #models == 0 then
-      vim.notify("pi-agent: no se encontraron modelos disponibles", vim.log.levels.WARN)
+      ui.notify("No se encontraron modelos disponibles", vim.log.levels.WARN)
       return
     end
 
-    local sel = agents.selection()
-    local items = {
-      {
-        label = "(Default del backend)",
-        provider = nil,
-        model = nil,
-      },
-    }
-
-    for _, entry in ipairs(models) do
-      local active = (sel.provider == entry.provider and sel.model == entry.model) and " [activo]" or ""
-      local meta = {}
-      if entry.context then
-        table.insert(meta, "ctx:" .. entry.context)
-      end
-      if entry.thinking then
-        table.insert(meta, "think:" .. entry.thinking)
-      end
-      if entry.images then
-        table.insert(meta, "img:" .. entry.images)
-      end
-      local suffix = #meta > 0 and (" (" .. table.concat(meta, ", ") .. ")") or ""
-      table.insert(items, {
-        label = string.format("[%s] %s%s%s", entry.provider, entry.model, suffix, active),
-        provider = entry.provider,
-        model = entry.model,
-      })
-    end
-
-    vim.ui.select(items, {
-      prompt = "Modelo de IA (pi-agent):",
-      format_item = function(item)
-        return item.label
-      end,
-    }, function(choice)
-      if not choice then
-        return
-      end
-      agents.set_provider_model(choice.provider, choice.model)
-      if choice.provider and choice.model then
-        vim.notify(
-          string.format("pi-agent: modelo activo -> %s/%s", choice.provider, choice.model),
-          vim.log.levels.INFO
-        )
-      else
-        vim.notify("pi-agent: usando modelo por defecto del backend", vim.log.levels.INFO)
-      end
-    end)
+    models_cache[bin] = models
+    show_model_picker(models, bin)
   end))
 end
 
---- Interactive thinking-level picker.
+--- Interactive thinking-level picker with level-matched icons.
 function M.select_thinking()
   local sel = agents.selection()
-  local levels = { "off", "minimal", "low", "medium", "high", "xhigh" }
-  vim.ui.select(levels, {
-    prompt = "Nivel de thinking (actual: " .. tostring(sel.thinking or "off") .. "):",
+  local current = (sel.thinking and sel.thinking ~= "") and sel.thinking or "off"
+  local specs = {
+    { level = "off", hint = "sin razonamiento extra" },
+    { level = "minimal", hint = "destello rápido" },
+    { level = "low", hint = "ligero" },
+    { level = "medium", hint = "balanceado" },
+    { level = "high", hint = "profundo" },
+    { level = "xhigh", hint = "máximo análisis" },
+  }
+
+  local items = {}
+  for _, s in ipairs(specs) do
+    table.insert(items, {
+      level = s.level,
+      label = s.level,
+      icon_raw = icons.thinking_level(s.level),
+      hint = s.hint,
+      active = (current == s.level),
+    })
+  end
+
+  ui.select(items, {
+    title = "Thinking",
+    icon = "thinking",
   }, function(choice)
     if not choice then
       return
     end
-    agents.set_thinking(choice)
-    vim.notify("pi-agent: thinking -> " .. choice, vim.log.levels.INFO)
+    agents.set_thinking(choice.level)
+    ui.echo(nil, icons.thinking_prefix(choice.level) .. "Thinking: " .. choice.level)
   end)
-end
-
-local function run_auth_login()
-  local builtin_providers = {
-    "anthropic",
-    "openai",
-    "google",
-    "openrouter",
-    "github-copilot",
-    "groq",
-    "mistral",
-    "xai",
-    "deepseek",
-    "Otro (escribir ID)",
-  }
-
-  vim.ui.select(builtin_providers, {
-    prompt = "Proveedor integrado a autenticar:",
-  }, function(provider_choice)
-    if not provider_choice then
-      return
-    end
-
-    local function pick_auth_mode(provider_id)
-      provider_id = vim.trim(provider_id or "")
-      if provider_id == "" then
-        return
-      end
-
-      vim.ui.select({
-        { label = "Login con cuenta / navegador (OAuth)", api_key = false },
-        { label = "Guardar API key (--api-key)", api_key = true },
-      }, {
-        prompt = "Método de autenticación para " .. provider_id .. ":",
-        format_item = function(item)
-          return item.label
-        end,
-      }, function(mode_choice)
-        if not mode_choice then
-          return
-        end
-        local cmd = { agents.binary(), "auth", "login", provider_id }
-        if mode_choice.api_key then
-          table.insert(cmd, "--api-key")
-        end
-        terminal.open(cmd, "Auth: " .. provider_id, false)
-      end)
-    end
-
-    if provider_choice == "Otro (escribir ID)" then
-      vim.ui.input({ prompt = "ID del proveedor (ej: amazon-bedrock): " }, pick_auth_mode)
-    else
-      pick_auth_mode(provider_choice)
-    end
-  end)
-end
-
-local function is_array(tbl)
-  local count = 0
-  for k, _ in pairs(tbl) do
-    if type(k) ~= "number" or k < 1 or math.floor(k) ~= k then
-      return false
-    end
-    count = count + 1
-  end
-  return count == #tbl
-end
-
-local function encode_json_pretty(val, indent)
-  indent = indent or 0
-  local t = type(val)
-  if t ~= "table" then
-    return vim.json.encode(val)
-  end
-
-  if is_array(val) then
-    if #val == 0 then
-      return "[]"
-    end
-    local pad = string.rep("  ", indent + 1)
-    local close_pad = string.rep("  ", indent)
-    local parts = {}
-    for _, item in ipairs(val) do
-      table.insert(parts, pad .. encode_json_pretty(item, indent + 1))
-    end
-    return "[\n" .. table.concat(parts, ",\n") .. "\n" .. close_pad .. "]"
-  end
-
-  local keys = vim.tbl_keys(val)
-  table.sort(keys, function(a, b)
-    if a == "$schema" then
-      return true
-    end
-    if b == "$schema" then
-      return false
-    end
-    return tostring(a) < tostring(b)
-  end)
-
-  if #keys == 0 then
-    return "{}"
-  end
-
-  local pad = string.rep("  ", indent + 1)
-  local close_pad = string.rep("  ", indent)
-  local parts = {}
-  for _, k in ipairs(keys) do
-    table.insert(
-      parts,
-      string.format("%s%s: %s", pad, vim.json.encode(tostring(k)), encode_json_pretty(val[k], indent + 1))
-    )
-  end
-  return "{\n" .. table.concat(parts, ",\n") .. "\n" .. close_pad .. "}"
 end
 
 local function read_models_json(path)
   if vim.fn.filereadable(path) == 0 then
-    return {
-      ["$schema"] = "https://pi.dev/schemas/models.schema.json",
-      providers = {},
-    }, nil
+    return { providers = {} }, nil
   end
-
-  local lines = vim.fn.readfile(path)
-  local raw = table.concat(lines, "\n")
-  if vim.trim(raw) == "" then
-    return {
-      ["$schema"] = "https://pi.dev/schemas/models.schema.json",
-      providers = {},
-    }, nil
-  end
-
-  local ok, decoded = pcall(vim.json.decode, raw)
+  local ok, decoded = pcall(vim.json.decode, table.concat(vim.fn.readfile(path), "\n"))
   if not ok or type(decoded) ~= "table" then
-    return nil, "El archivo models.json existente no contiene JSON válido: " .. path
+    return nil, "No se pudo parsear " .. path
   end
-
-  decoded["$schema"] = decoded["$schema"] or "https://pi.dev/schemas/models.schema.json"
   decoded.providers = type(decoded.providers) == "table" and decoded.providers or {}
   return decoded, nil
 end
 
 local function write_models_json(path, data)
   vim.fn.mkdir(vim.fn.fnamemodify(path, ":h"), "p")
-  local encoded = encode_json_pretty(data, 0)
-  vim.fn.writefile(vim.split(encoded, "\n", { plain = true }), path)
+  local encoded = vim.json.encode(data)
+  if vim.fn.executable("python3") == 1 then
+    local res = vim.system({ "python3", "-m", "json.tool" }, { stdin = encoded, text = true }):wait()
+    if res.code == 0 and res.stdout and res.stdout ~= "" then
+      vim.fn.writefile(vim.split(vim.trim(res.stdout), "\n", { plain = true }), path)
+      return
+    end
+  end
+  vim.fn.writefile({ encoded }, path)
 end
 
---- Wizard to add a custom OpenAI/Anthropic/Google-compatible provider + model.
-local function add_custom_provider_model()
-  local models_path = agents.models_json_path()
-  local data, read_err = read_models_json(models_path)
-  if not data then
-    vim.notify("pi-agent: " .. read_err, vim.log.levels.ERROR)
-    return
+local function run_auth_login()
+  local builtin = {
+    { id = "anthropic", icon = "cloud", hint = "Claude" },
+    { id = "openai", icon = "cloud", hint = "GPT / Codex" },
+    { id = "google", icon = "cloud", hint = "Gemini" },
+    { id = "github-copilot", icon = "cloud", hint = "Copilot" },
+    { id = "openrouter", icon = "cloud", hint = "Multi-provider" },
+    { id = "groq", icon = "server", hint = "Fast inference" },
+    { id = "deepseek", icon = "cloud", hint = "DeepSeek" },
+    { id = "xai", icon = "cloud", hint = "Grok" },
+    { id = "mistral", icon = "cloud", hint = "Mistral" },
+    { id = "__custom__", label = "Otro proveedor...", icon = "edit", hint = "ID manual" },
+  }
+  for _, item in ipairs(builtin) do
+    item.label = item.label or item.id
   end
 
-  vim.ui.input({ prompt = "ID del proveedor (ej: ollama, lmstudio, openrouter-proxy): " }, function(provider_id)
+  local function pick_auth_mode(provider_id)
     provider_id = vim.trim(provider_id or "")
     if provider_id == "" then
       return
     end
-
-    local existing_provider = type(data.providers[provider_id]) == "table" and data.providers[provider_id] or {}
-    local default_url = existing_provider.baseUrl or "http://localhost:11434/v1"
-
-    vim.ui.input({ prompt = "Base URL del endpoint: ", default = default_url }, function(base_url)
-      base_url = vim.trim(base_url or "")
-      if base_url == "" then
+    ui.select({
+      { label = "Cuenta / navegador (OAuth)", icon = "oauth", hint = "interactivo", api_key = false },
+      { label = "API key", icon = "api_key", hint = "--api-key", api_key = true },
+    }, {
+      title = "Autenticar · " .. provider_id,
+      icon = "auth",
+    }, function(mode_choice)
+      if not mode_choice then
         return
       end
+      local cmd = { agents.binary(), "auth", "login", provider_id }
+      if mode_choice.api_key then
+        table.insert(cmd, "--api-key")
+      end
+      terminal.open(cmd, "auth · " .. provider_id, false, { ephemeral = true })
+    end)
+  end
 
-      local apis = {
-        "openai-completions",
-        "openai-responses",
-        "anthropic-messages",
-        "google-generative-ai",
-      }
-      vim.ui.select(apis, {
-        prompt = "Protocolo / API del proveedor:",
-      }, function(api_type)
-        if not api_type then
+  ui.select(builtin, {
+    title = "Proveedor a autenticar",
+    icon = "auth",
+  }, function(choice)
+    if not choice then
+      return
+    end
+    if choice.id == "__custom__" then
+      vim.ui.input({ prompt = "ID del proveedor (ej. amazon-bedrock): " }, pick_auth_mode)
+    else
+      pick_auth_mode(choice.id)
+    end
+  end)
+end
+
+local function save_custom_model(models_path, data, spec, model_id, reasoning)
+  local prov = type(data.providers[spec.id]) == "table" and data.providers[spec.id] or {}
+  prov.baseUrl = spec.url
+  prov.api = spec.api
+  if spec.key and spec.key ~= "" then
+    prov.apiKey = spec.key
+  end
+  prov.models = type(prov.models) == "table" and prov.models or {}
+
+  local updated = false
+  for _, m in ipairs(prov.models) do
+    if type(m) == "table" and m.id == model_id then
+      m.reasoning = reasoning
+      updated = true
+      break
+    end
+  end
+  if not updated then
+    table.insert(prov.models, { id = model_id, reasoning = reasoning })
+  end
+
+  data.providers[spec.id] = prov
+  write_models_json(models_path, data)
+  M.clear_cache()
+  agents.set_provider_model(spec.id, model_id)
+  ui.echo("check", string.format("Activado %s / %s", spec.id, model_id), "PiAgentActive")
+end
+
+local function ask_model_and_save(models_path, data, spec)
+  vim.ui.input({
+    prompt = "Modelo en " .. spec.id .. " (ej. " .. (spec.sample or "qwen2.5-coder:7b") .. "): ",
+  }, function(model_id)
+    model_id = vim.trim(model_id or "")
+    if model_id == "" then
+      return
+    end
+    ui.select({
+      { label = "Estándar", icon_raw = icons.thinking_level("off"), hint = "sin reasoning", value = false },
+      { label = "Con reasoning", icon_raw = icons.thinking_level("medium"), hint = "soporta thinking", value = true },
+    }, {
+      title = spec.id .. " / " .. model_id,
+      icon = "model",
+    }, function(r)
+      if not r then
+        return
+      end
+      save_custom_model(models_path, data, spec, model_id, r.value)
+    end)
+  end)
+end
+
+local function add_custom_provider_model()
+  local models_path = agents.models_json_path()
+  local data, read_err = read_models_json(models_path)
+  if not data then
+    ui.notify(read_err, vim.log.levels.ERROR)
+    return
+  end
+
+  local presets = {
+    {
+      kind = "preset",
+      label = "Ollama local",
+      icon = "local_ai",
+      hint = "localhost:11434",
+      id = "ollama",
+      url = "http://localhost:11434/v1",
+      api = "openai-completions",
+      key = "ollama",
+      sample = "qwen2.5-coder:7b",
+    },
+    {
+      kind = "preset",
+      label = "LM Studio local",
+      icon = "server",
+      hint = "localhost:1234",
+      id = "lmstudio",
+      url = "http://localhost:1234/v1",
+      api = "openai-completions",
+      key = "lm-studio",
+      sample = "qwen2.5-coder-7b-instruct",
+    },
+    {
+      kind = "custom_key",
+      label = "OpenRouter / Proxy OpenAI",
+      icon = "cloud",
+      hint = "openrouter.ai",
+      id = "openrouter-custom",
+      url = "https://openrouter.ai/api/v1",
+      api = "openai-completions",
+      sample = "deepseek/deepseek-chat",
+    },
+    {
+      kind = "full_custom",
+      label = "Endpoint personalizado...",
+      icon = "default",
+      hint = "URL + protocolo",
+    },
+  }
+
+  ui.select(presets, {
+    title = "Agregar proveedor / modelo",
+    icon = "add",
+  }, function(choice)
+    if not choice then
+      return
+    end
+    if choice.kind == "preset" then
+      ask_model_and_save(models_path, data, choice)
+      return
+    end
+    if choice.kind == "custom_key" then
+      vim.ui.input({ prompt = "API key (o $ENV_VAR): " }, function(api_key)
+        if not api_key then
           return
         end
+        choice.key = vim.trim(api_key)
+        ask_model_and_save(models_path, data, choice)
+      end)
+      return
+    end
 
-        vim.ui.input({
-          prompt = "API key (literal, $ENV_VAR, !comando, o ej. 'ollama'): ",
-          default = existing_provider.apiKey or "",
-        }, function(api_key)
-          if api_key == nil then
+    vim.ui.input({ prompt = "ID del proveedor: " }, function(id)
+      id = vim.trim(id or "")
+      if id == "" then
+        return
+      end
+      local existing = type(data.providers[id]) == "table" and data.providers[id] or {}
+      vim.ui.input({
+        prompt = "Base URL: ",
+        default = existing.baseUrl or "http://localhost:8000/v1",
+      }, function(url)
+        url = vim.trim(url or "")
+        if url == "" then
+          return
+        end
+        ui.select({
+          { label = "openai-completions", icon = "server", hint = "Chat Completions" },
+          { label = "openai-responses", icon = "server", hint = "Responses API" },
+          { label = "anthropic-messages", icon = "cloud", hint = "Messages API" },
+          { label = "google-generative-ai", icon = "cloud", hint = "Gemini API" },
+        }, {
+          title = "Protocolo API",
+          icon = "providers",
+        }, function(api_item)
+          if not api_item then
             return
           end
-          api_key = vim.trim(api_key)
-
-          vim.ui.input({ prompt = "ID del modelo a agregar (ej: qwen2.5-coder:7b): " }, function(model_id)
-            model_id = vim.trim(model_id or "")
-            if model_id == "" then
+          vim.ui.input({
+            prompt = "API key (opcional, literal o $ENV_VAR): ",
+            default = existing.apiKey or "",
+          }, function(key)
+            if key == nil then
               return
             end
-
-            vim.ui.select({
-              { label = "Sin reasoning / thinking", value = false },
-              { label = "Con reasoning / thinking", value = true },
-            }, {
-              prompt = "¿El modelo soporta reasoning?",
-              format_item = function(item)
-                return item.label
-              end,
-            }, function(reasoning_choice)
-              if not reasoning_choice then
-                return
-              end
-
-              existing_provider.baseUrl = base_url
-              existing_provider.api = api_type
-              if api_key ~= "" then
-                existing_provider.apiKey = api_key
-              end
-
-              existing_provider.models = type(existing_provider.models) == "table" and existing_provider.models or {}
-              local updated = false
-              for _, m in ipairs(existing_provider.models) do
-                if type(m) == "table" and m.id == model_id then
-                  m.reasoning = reasoning_choice.value
-                  updated = true
-                  break
-                end
-              end
-              if not updated then
-                table.insert(existing_provider.models, {
-                  id = model_id,
-                  reasoning = reasoning_choice.value,
-                })
-              end
-
-              data.providers[provider_id] = existing_provider
-              write_models_json(models_path, data)
-
-              agents.set_provider_model(provider_id, model_id)
-
-              vim.notify(
-                string.format(
-                  "pi-agent: agregado %s/%s en %s (activado)",
-                  provider_id,
-                  model_id,
-                  models_path
-                ),
-                vim.log.levels.INFO
-              )
-            end)
+            ask_model_and_save(models_path, data, {
+              id = id,
+              url = url,
+              api = api_item.label,
+              key = vim.trim(key),
+            })
           end)
         end)
       end)
@@ -389,26 +440,31 @@ local function open_models_json()
   vim.cmd.edit(vim.fn.fnameescape(models_path))
 end
 
---- Provider management menu: auth login, custom provider, edit models.json.
+--- Provider management menu: auth login, preset/custom provider, edit models.json.
 function M.manage()
-  vim.ui.select({
+  local models_path = agents.models_json_path()
+  ui.select({
     {
       id = "auth",
-      label = "Autenticar proveedor integrado (auth login)",
+      label = "Autenticar proveedor integrado",
+      icon = "auth",
+      hint = "OAuth / API key",
     },
     {
       id = "custom",
-      label = "Agregar proveedor/modelo compatible (Ollama, LM Studio, proxy...)",
+      label = "Agregar modelo local o custom",
+      icon = "add",
+      hint = "Ollama · LM Studio · API",
     },
     {
       id = "edit",
-      label = "Abrir models.json para editar manualmente",
+      label = "Editar models.json",
+      icon = "edit",
+      hint = vim.fn.fnamemodify(models_path, ":~"),
     },
   }, {
-    prompt = "Proveedores y modelos externos (pi-agent):",
-    format_item = function(item)
-      return item.label
-    end,
+    title = "Proveedores",
+    icon = "providers",
   }, function(choice)
     if not choice then
       return

@@ -3,16 +3,21 @@
 local M = {}
 
 local cache = nil
+local cached_path = nil
 
 local function state_path()
+  if vim.env.PI_AGENT_STATE_FILE and vim.env.PI_AGENT_STATE_FILE ~= "" then
+    return vim.env.PI_AGENT_STATE_FILE
+  end
   return vim.fn.stdpath("data") .. "/pi-agent/state.json"
 end
 
 local function load()
-  if cache then
+  local path = state_path()
+  if cache and cached_path == path then
     return cache
   end
-  local path = state_path()
+  cached_path = path
   if vim.fn.filereadable(path) == 1 then
     local ok, decoded = pcall(vim.json.decode, table.concat(vim.fn.readfile(path), "\n"))
     if ok and type(decoded) == "table" then

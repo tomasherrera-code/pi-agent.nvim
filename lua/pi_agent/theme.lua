@@ -1,16 +1,19 @@
--- Pink floating-window theme, ported from the Gentle-shell.lua reference.
+-- Adaptive minimalist floating-window theme.
+-- Default preset ("auto") links to standard Neovim highlight groups so floats
+-- blend naturally with any system/editor colorscheme (dark or light).
+-- Optional preset ("rose") preserves the Gentle-shell pink aesthetic.
 local config = require("pi_agent.config")
 
 local M = {}
 
-local palette = {
+local rose_palette = {
   bg = "#100A0F",
-  title_bg = "#2A1523",
-  selection_bg = "#28121E",
+  selection_bg = "#24111B",
   border = "#F095C8",
   active_pink = "#FFB1DD",
-  soft_rose = "#D7A0B8",
+  soft_rose = "#C48FA8",
   text = "#F6EFF3",
+  ok = "#9FE8C3",
 }
 
 M.winhighlight = table.concat({
@@ -22,13 +25,48 @@ M.winhighlight = table.concat({
   "CursorLine:PiAgentCursorLine",
 }, ",")
 
+function M.get_winhighlight()
+  if not config.current.theme.enabled then
+    return ""
+  end
+  return M.winhighlight
+end
+
+local function apply_auto()
+  vim.api.nvim_set_hl(0, "PiAgentFloatNormal", { link = "NormalFloat" })
+  vim.api.nvim_set_hl(0, "PiAgentFloatBorder", { link = "FloatBorder" })
+  vim.api.nvim_set_hl(0, "PiAgentFloatTitle", { link = "FloatTitle" })
+  vim.api.nvim_set_hl(0, "PiAgentFloatFooter", { link = "Comment" })
+  vim.api.nvim_set_hl(0, "PiAgentCursorLine", { link = "CursorLine" })
+  vim.api.nvim_set_hl(0, "PiAgentIcon", { link = "Special" })
+  vim.api.nvim_set_hl(0, "PiAgentActive", { link = "DiagnosticOk" })
+  vim.api.nvim_set_hl(0, "PiAgentMuted", { link = "Comment" })
+  vim.api.nvim_set_hl(0, "PiAgentKey", { link = "Identifier" })
+  vim.api.nvim_set_hl(0, "PiAgentGhostText", { link = "Comment" })
+end
+
+local function apply_rose()
+  vim.api.nvim_set_hl(0, "PiAgentFloatNormal", { bg = rose_palette.bg, fg = rose_palette.text })
+  vim.api.nvim_set_hl(0, "PiAgentFloatBorder", { bg = rose_palette.bg, fg = rose_palette.border })
+  vim.api.nvim_set_hl(0, "PiAgentFloatTitle", { bg = rose_palette.bg, fg = rose_palette.active_pink, bold = true })
+  vim.api.nvim_set_hl(0, "PiAgentFloatFooter", { bg = rose_palette.bg, fg = rose_palette.soft_rose })
+  vim.api.nvim_set_hl(0, "PiAgentCursorLine", { bg = rose_palette.selection_bg })
+  vim.api.nvim_set_hl(0, "PiAgentIcon", { fg = rose_palette.border })
+  vim.api.nvim_set_hl(0, "PiAgentActive", { fg = rose_palette.ok, bold = true })
+  vim.api.nvim_set_hl(0, "PiAgentMuted", { fg = rose_palette.soft_rose })
+  vim.api.nvim_set_hl(0, "PiAgentKey", { fg = rose_palette.active_pink })
+  vim.api.nvim_set_hl(0, "PiAgentGhostText", { fg = "#8C6378", italic = true })
+end
+
 function M.apply()
-  vim.api.nvim_set_hl(0, "PiAgentFloatNormal", { bg = palette.bg, fg = palette.text })
-  vim.api.nvim_set_hl(0, "PiAgentFloatBorder", { bg = palette.bg, fg = palette.border })
-  vim.api.nvim_set_hl(0, "PiAgentFloatTitle", { bg = palette.title_bg, fg = palette.active_pink, bold = true })
-  vim.api.nvim_set_hl(0, "PiAgentFloatFooter", { bg = palette.bg, fg = palette.soft_rose, italic = true })
-  vim.api.nvim_set_hl(0, "PiAgentCursorLine", { bg = palette.selection_bg })
-  vim.api.nvim_set_hl(0, "PiAgentIcon", { fg = palette.border })
+  if not config.current.theme.enabled then
+    return
+  end
+  if config.current.theme.preset == "rose" then
+    apply_rose()
+  else
+    apply_auto()
+  end
 end
 
 function M.setup()
@@ -47,7 +85,7 @@ function M.setup()
     callback = function(ev)
       local win = vim.fn.bufwinid(ev.buf)
       if win ~= -1 and vim.api.nvim_win_is_valid(win) then
-        vim.wo[win].winhighlight = M.winhighlight
+        vim.wo[win].winhighlight = M.get_winhighlight()
       end
     end,
   })
