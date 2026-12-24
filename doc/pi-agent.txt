@@ -1,0 +1,102 @@
+*pi-agent.txt*  Agent integration for Neovim
+*pi-agent* >
+Author: Armando
+Home: https://github.com/armando/plugin-nvim
+License: MIT
+
+INTRODUCTION                                    *pi-agent-intro*
+
+pi-agent.nvim connects Neovim to pi/gentle-shell agent backends (or any custom
+agent binary). It detects installed backends, opens TUI sessions, sends buffer
+or visual-selection context, and manages models, thinking levels, and providers.
+
+REQUIREMENTS                                    *pi-agent-requirements*
+
+- Neovim >= 0.10
+- An agent binary on $PATH: gentle-shell, pi, agy, or custom
+- Optional: snacks.nvim (floating terminals), pablopunk/pi.nvim (inline),
+  which-key.nvim (hints)
+
+SETUP                                           *pi-agent-setup*
+
+>lua
+    require("pi_agent").setup({
+      agents = { binaries = { "gentle-shell", "pi", "agy" } },
+      keys = { prefix = "<leader>a" },
+    })
+<
+
+See |pi-agent-commands| and |pi-agent-mappings|.
+
+COMMANDS                                        *pi-agent-commands*
+
+                                                *:PiAgent*
+:PiAgent [args]     Open the agent TUI. Extra args are passed to the backend.
+
+                                                *:PiAgentToggle*
+:PiAgentToggle      Toggle the agent TUI.
+
+                                                *:PiAgentResume*
+:PiAgentResume      Resume a session.
+
+                                                *:PiAgentContinue*
+:PiAgentContinue    Continue the last session.
+
+                                                *:PiAgentAsk*
+:PiAgentAsk [prompt]  Ask about the current buffer. Uses pi.nvim inline when
+                      installed, otherwise sends through the TUI backend.
+
+                                                *:PiAgentModels*
+:PiAgentModels      Pick the active model from `<backend> --list-models`.
+
+                                                *:PiAgentThinking*
+:PiAgentThinking    Pick the thinking level.
+
+                                                *:PiAgentProviders*
+:PiAgentProviders   Auth login, add a custom provider/model, or edit
+                    models.json.
+
+                                                *:PiAgentStatus*
+:PiAgentStatus      Show detected backends, active backend, and selection.
+
+MAPPINGS                                        *pi-agent-mappings*
+
+Default prefix <leader>a (configurable via keys.prefix):
+
+  {prefix}aa   (n) Ask the agent about the buffer
+  {prefix}aa   (x) Send selection + prompt (inline, needs pi.nvim)
+  {prefix}av   (x) Send selection + prompt (TUI, needs pi.nvim)
+  {prefix}at   (n/t) Toggle the agent TUI
+  {prefix}ar   (n) Resume a session
+  {prefix}aR   (n) Continue the last session
+  {prefix}am   (n) Change model
+  {prefix}ap   (n) Manage providers / external models
+  {prefix}ah   (n) Change thinking level
+  {prefix}ac   (n) Cancel request (pi.nvim)
+  {prefix}as   (n) Toggle session saving (pi.nvim)
+  {prefix}al   (n) Show log (pi.nvim)
+  {prefix}aS   (n) Status: backends + selection
+
+CONFIGURATION                                   *pi-agent-config*
+
+All options (deep-merged over defaults):
+
+  agents.binaries    string[]  probed in order (default gentle-shell, pi, agy)
+  agents.backend     string?   force a backend by name or path
+  agents.extra_args  string[]  appended to every TUI command
+  agents.models_json string?   custom models.json path
+  pi_nvim.enabled    boolean   configure pablopunk/pi.nvim when installed
+  pi_nvim.opts       table     forwarded to require("pi").setup()
+  theme.enabled      boolean   pink floating theme
+  terminal.width     number    float width fraction (default 0.86)
+  terminal.height    number    float height fraction (default 0.84)
+  terminal.border    string    float border (default "rounded")
+  keys.prefix        string    keymap prefix (default "<leader>a")
+
+STATE                                           *pi-agent-state*
+
+When pi.nvim is not installed, provider/model/thinking selections persist in
+`stdpath("data")/pi-agent/state.json`. When pi.nvim is installed, its config is
+the source of truth.
+
+ vim:tw=78:ts=8:ft=help:norl:
