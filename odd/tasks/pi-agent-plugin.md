@@ -16,12 +16,12 @@ adapting to whatever agent backends are installed. Reference: `Gentle-shell.lua`
 
 ## Tasks
 
-- **T1** (S1, S2) — Scaffold: git repo, `lua/pi_agent/` structure, feature doc. — commit: _pending_
-- **T2** (S1) — `config.lua` + `agents.lua` + `state.lua`: backend detection, active backend resolution, CLI arg building, persisted provider/model/thinking state. — commit: _pending_
-- **T3** (S2) — `theme.lua`, `input.lua`, `terminal.lua`: port pink theme, floating prompt input, terminal opener (snacks + fallback). — commit: _pending_
-- **T4** (S1, S4) — `providers.lua`, `commands.lua`, `keys.lua`, `init.lua`: model list/select, thinking select, provider management, user commands, keymaps, which-key spec, setup entry. — commit: _pending_
-- **T5** (S3, S4) — `CONTEXT.md`, `README.md`, `doc/pi-agent.txt`. — commit: _pending_
-- **T6** (S4) — Headless smoke test (`tests/smoke.lua`): plugin loads, setup runs, commands and keymaps registered. — commit: _pending_
+- **T1** (S1, S2) — Scaffold: git repo, `lua/pi_agent/` structure, feature doc. — commit: c224102
+- **T2** (S1) — `config.lua` + `agents.lua` + `state.lua`: backend detection, active backend resolution, CLI arg building, persisted provider/model/thinking state. — commit: c224102
+- **T3** (S2) — `theme.lua`, `input.lua`, `terminal.lua`: port pink theme, floating prompt input, terminal opener (snacks + fallback). — commit: c224102
+- **T4** (S1, S4) — `providers.lua`, `commands.lua`, `keys.lua`, `init.lua`: model list/select, thinking select, provider management, user commands, keymaps, which-key spec, setup entry. — commit: c224102
+- **T5** (S3, S4) — `CONTEXT.md`, `README.md`, `doc/pi-agent.txt`. — commit: c224102
+- **T6** (S4) — Headless smoke test (`tests/smoke.lua`): plugin loads, setup runs, commands and keymaps registered. — commit: c224102 (verified: SMOKE OK, exit 0)
 
 ## Log
 
