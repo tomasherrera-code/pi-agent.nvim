@@ -5,6 +5,7 @@ local config = require("pi_agent.config")
 local agents = require("pi_agent.agents")
 local commands = require("pi_agent.commands")
 local completion = require("pi_agent.completion")
+local chat = require("pi_agent.chat")
 local providers = require("pi_agent.providers")
 local icons = require("pi_agent.icons")
 
@@ -27,6 +28,7 @@ function M.setup()
   local m = k.mappings or {}
 
   bind("n", m.menu, commands.menu, "menu", "Menú rápido")
+  bind({ "n", "x" }, m.chat, chat.toggle, "ask", "Copilot Chat lateral")
   bind("n", m.ask, function()
     commands.ask_buffer()
   end, "ask", "Preguntar (archivo)")

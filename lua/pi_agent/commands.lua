@@ -7,6 +7,7 @@ local providers = require("pi_agent.providers")
 local context = require("pi_agent.context")
 local completion = require("pi_agent.completion")
 local nes = require("pi_agent.nes")
+local chat = require("pi_agent.chat")
 local icons = require("pi_agent.icons")
 local ui = require("pi_agent.ui")
 
@@ -258,6 +259,13 @@ function M.menu()
 
   local items = {
     {
+      label = chat.is_open() and "Cerrar Copilot Chat lateral" or "Abrir Copilot Chat al lado del código",
+      icon = "ask",
+      hint = key_hint("chat") or ":Pi chat",
+      hint_hl = "PiAgentKey",
+      run = chat.toggle,
+    },
+    {
       label = terminal.is_visible() and "Ocultar terminal" or (terminal.is_running() and "Mostrar terminal" or "Abrir terminal"),
       icon = "agent",
       hint = key_hint("toggle"),
@@ -341,6 +349,7 @@ end
 
 local subcommands = {
   "menu",
+  "chat",
   "toggle",
   "complete",
   "nes",
@@ -374,6 +383,21 @@ local function dispatch_pi(cmd)
 
   if sub == "toggle" then
     M.toggle_tui()
+  elseif sub == "chat" then
+    if rest == "open" then
+      chat.open()
+    elseif rest == "close" then
+      chat.close()
+    elseif rest == "reset" then
+      chat.reset()
+    elseif rest == "stop" then
+      chat.stop()
+    elseif rest ~= "" then
+      chat.open({ focus = false })
+      chat.send(rest)
+    else
+      chat.toggle()
+    end
   elseif sub == "complete" or sub == "fim" then
     if rest == "on" then
       completion.enable()

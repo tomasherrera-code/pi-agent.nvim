@@ -652,6 +652,160 @@ httpd.serve_forever()
   end
 end)
 
+-- 17. Phase 3: Copilot-Chat side-by-side split panel, @mentions, autonomous tool-calling
+--     agent loop (SEARCH/REPLACE edit_file + destructive command guard), real-time
+--     green/red buffer hunk diffs, and :AgentAccept / :AgentReject.
+check("phase3_chat_agent_and_hunk_diffs_e2e", function()
+  local chat = require("pi_agent.chat")
+  local diff = require("pi_agent.agent.diff")
+  local tools = require("pi_agent.agent.tools")
+  local mentions = require("pi_agent.agent.mentions")
+  local cfg = require("pi_agent.config").current
+
+  local cmds = vim.api.nvim_get_commands({ builtin = false })
+  assert(cmds.PiChat and cmds.AgentAccept and cmds.AgentReject, "missing Phase 3 commands (:PiChat / :AgentAccept / :AgentReject)")
+
+  assert(tools.is_destructive("rm -rf ./dist") == true, "rm -rf must be flagged destructive")
+  assert(tools.is_destructive("git status") == false, "git status must not be flagged destructive")
+
+  local tmp_file = vim.fn.tempname() .. ".lua"
+  vim.fn.writefile({
+    "local M = {}",
+    "function M.hello(name)",
+    "  return 'hi ' .. name",
+    "end",
+    "return M",
+  }, tmp_file)
+
+  local py_server = [[
+import http.server, socketserver, json
+
+turn = 0
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args): pass
+    def do_POST(self):
+        global turn
+        turn += 1
+        length = int(self.headers.get("Content-Length", "0"))
+        body = json.loads(self.rfile.read(length).decode("utf-8", "replace"))
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        if turn == 1:
+            tc = {
+                "choices": [{
+                    "delta": {
+                        "content": "Actualizando saludo...\n",
+                        "tool_calls": [{
+                            "index": 0,
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {
+                                "name": "edit_file",
+                                "arguments": json.dumps({
+                                    "path": "TARGET_FILE",
+                                    "search": "  return 'hi ' .. name",
+                                    "replace": "  return 'hola ' .. tostring(name)"
+                                })
+                            }
+                        }]
+                    },
+                    "finish_reason": "tool_calls"
+                }]
+            }
+            self.wfile.write(("data: " + json.dumps(tc) + "\n\n").encode())
+            self.wfile.write(b"data: [DONE]\n\n")
+        else:
+            msg = {"choices": [{"delta": {"content": "Cambio aplicado en el buffer."}, "finish_reason": "stop"}]}
+            self.wfile.write(("data: " + json.dumps(msg) + "\n\n").encode())
+            self.wfile.write(b"data: [DONE]\n\n")
+        self.wfile.flush()
+
+httpd = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+httpd.daemon_threads = True
+print("PORT=" + str(httpd.server_address[1]), flush=True)
+httpd.serve_forever()
+]]
+  py_server = py_server:gsub("TARGET_FILE", tmp_file)
+
+  local port = nil
+  local srv = vim.system({ "python3", "-u", "-c", py_server }, {
+    text = true,
+    stdout = function(_, data)
+      if data and not port then
+        local p = data:match("PORT=(%d+)")
+        if p then port = tonumber(p) end
+      end
+    end,
+  })
+  assert(vim.wait(3000, function() return port ~= nil end, 20), "Phase 3 agent mock server failed to bind")
+
+  local ok_run, run_err = pcall(function()
+    cfg.completion.provider = "agent_mock"
+    cfg.api.providers.agent_mock = {
+      api_type = "openai",
+      endpoint = string.format("http://127.0.0.1:%d/v1/chat/completions", port),
+      model = "mock-agent",
+      api_key = "test-key",
+    }
+
+    vim.cmd("edit " .. vim.fn.fnameescape(tmp_file))
+    local code_buf = vim.api.nvim_get_current_buf()
+    local code_win = vim.api.nvim_get_current_win()
+
+    -- Verify @buffer mention expansion against paired code buffer.
+    local resolved_prompt = nil
+    mentions.resolve("Revisá @buffer por favor", { source_buf = code_buf }, function(out)
+      resolved_prompt = out
+    end)
+    assert(vim.wait(1000, function() return resolved_prompt ~= nil end, 10), "@buffer mention did not resolve")
+    assert(resolved_prompt:find("function M.hello(name)", 1, true), "@buffer expansion missing code content")
+
+    -- Open Copilot-Chat side panel: code window MUST stay visible alongside chat panes!
+    chat.open()
+    assert(chat.is_open(), "chat side panel must be open")
+    assert(vim.api.nvim_win_is_valid(code_win) and vim.api.nvim_win_get_buf(code_win) == code_buf, "code window must stay open beside chat")
+
+    -- Send user prompt into chat -> triggers tool_call edit_file -> live diff hunk on code_buf -> final answer.
+    chat.send("Cambiá hi por hola en @buffer")
+    local finished = vim.wait(4000, function()
+      return not chat.is_busy() and diff.pending_count(code_buf) == 1
+    end, 25)
+    assert(finished, "agent loop did not complete edit_file hunk")
+
+    assert(vim.api.nvim_buf_get_lines(code_buf, 2, 3, false)[1] == "  return 'hola ' .. tostring(name)", "live buffer should show proposed replacement")
+    local dmarks = vim.api.nvim_buf_get_extmarks(code_buf, diff.namespace(), 0, -1, { details = true })
+    assert(#dmarks >= 1, "expected green/red diff extmarks on code_buf")
+
+    local transcript = table.concat(chat.transcript_lines(), "\n")
+    assert(transcript:find("Cambio aplicado en el buffer.", 1, true), "chat transcript missing final assistant reply")
+
+    -- :AgentReject restores original line cleanly.
+    vim.api.nvim_set_current_win(code_win)
+    vim.cmd("AgentReject")
+    assert(diff.pending_count(code_buf) == 0, "pending hunk should clear on :AgentReject")
+    assert(vim.api.nvim_buf_get_lines(code_buf, 2, 3, false)[1] == "  return 'hi ' .. name", ":AgentReject must restore original code")
+
+    -- Apply another hunk and :AgentAccept it.
+    local ok_hunk = diff.apply_search_replace(code_buf, "  return 'hi ' .. name", "  return 'buenas ' .. name")
+    assert(ok_hunk and diff.pending_count(code_buf) == 1, "manual apply_search_replace failed")
+    vim.cmd("AgentAccept")
+    assert(diff.pending_count(code_buf) == 0, "pending hunk should clear on :AgentAccept")
+    assert(vim.api.nvim_buf_get_lines(code_buf, 2, 3, false)[1] == "  return 'buenas ' .. name", ":AgentAccept must keep new code")
+
+    chat.close()
+    assert(not chat.is_open(), "chat.close() must close side panel")
+    vim.api.nvim_buf_delete(code_buf, { force = true })
+  end)
+
+  pcall(function() srv:kill(9) end)
+  vim.fn.delete(tmp_file)
+  if not ok_run then
+    error(run_err)
+  end
+end)
+
 vim.fn.delete(tmp_state)
 if #failures > 0 then
   io.stderr:write("SMOKE FAIL\n  - " .. table.concat(failures, "\n  - ") .. "\n")

@@ -113,6 +113,18 @@ M.defaults = {
       dismiss = "<M-e>",
     },
   },
+  -- Phase 3: Autonomous Agent & Side-by-Side Copilot Chat Panel.
+  agent = {
+    -- "destructive" prompts before mutating/dangerous shell commands; "always" prompts every command.
+    confirm_commands = "destructive",
+    max_iterations = 8,
+    max_tokens = 2048,
+  },
+  chat = {
+    width = 0.42,
+    input_height = 4,
+    enable_tools = true,
+  },
   -- Optional pablopunk/pi.nvim integration.
   pi_nvim = {
     enabled = true,
@@ -153,6 +165,7 @@ M.defaults = {
     show_unavailable = false,
     mappings = {
       menu = "<Space>",
+      chat = "C",
       ask = "a",
       send_tui = "v",
       toggle = "t",
