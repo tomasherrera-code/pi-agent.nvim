@@ -49,6 +49,18 @@ COMMANDS                                        *pi-agent-commands*
                     Supports single-step native `u` undo. Default keymap:
                     `<C-i>` in Normal and Visual modes (`inline_edit.keymap`).
 
+                                                *:PiChat*
+:[range]PiChat [close|reset|stop|prompt]
+                    Toggle the side-by-side Copilot Chat split panel alongside
+                    your code buffer (`<leader>aC`). Supports `@buffer`,
+                    `@selection`, `@diagnostics`, `@diff`, and `@file:path`.
+
+                                                *:AgentAccept* *:AgentReject*
+:AgentAccept[!] [all]
+:AgentReject[!] [all]
+                    Accept or reject pending green/red agent diff hunks in the
+                    current code buffer (`ga` / `gr` buffer-local shortcuts).
+
 Legacy commands remain supported:
   |:PiAgent|, |:PiAgentToggle|, |:PiAgentAsk|, |:PiAgentModels|,
   |:PiAgentThinking|, |:PiAgentProviders|, |:PiAgentResume|,

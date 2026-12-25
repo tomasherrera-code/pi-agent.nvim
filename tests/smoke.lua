@@ -806,6 +806,95 @@ httpd.serve_forever()
   end
 end)
 
+-- 18. Phase 4: Multi-model role routing (FIM/NES fast vs Chat/Agent reasoning),
+--     project rules auto-discovery (.nvim-ai.md / .cursorrules / AGENTS.md),
+--     and stdio JSON-RPC MCP client bridging external tools into agent.tools.
+check("phase4_routing_rules_and_mcp_e2e", function()
+  local api = require("pi_agent.api")
+  local rules = require("pi_agent.context.rules")
+  local mcp = require("pi_agent.mcp")
+  local tools = require("pi_agent.agent.tools")
+  local cfg = require("pi_agent.config").current
+
+  -- 4A. Multi-model role routing
+  cfg.api.providers.fast_fim = { api_type = "openai", base_url = "http://127.0.0.1:9/v1", model = "bolt-fast", api_key = "k1" }
+  cfg.api.providers.deep_agent = { api_type = "openai", base_url = "http://127.0.0.1:9/v1", model = "pro-think", api_key = "k2" }
+  api.set_role_model("fim", "fast_fim", "bolt-fast")
+  api.set_role_model("chat", "deep_agent", "pro-think")
+
+  local fim_p, chat_p
+  api.resolve_role_provider("fim", function(p) fim_p = p end)
+  api.resolve_role_provider("chat", function(p) chat_p = p end)
+  assert(fim_p and fim_p.model == "bolt-fast", "fim role routing mismatch")
+  assert(chat_p and chat_p.model == "pro-think", "chat role routing mismatch")
+
+  -- 4B. Project rules auto-discovery (.nvim-ai.md / AGENTS.md in .git root)
+  local proj_dir = vim.fn.tempname()
+  vim.fn.mkdir(proj_dir .. "/.git", "p")
+  vim.fn.mkdir(proj_dir .. "/src", "p")
+  vim.fn.writefile({ "Always prefer pure functions and early returns." }, proj_dir .. "/.nvim-ai.md")
+  local sample_src = proj_dir .. "/src/app.lua"
+  vim.fn.writefile({ "return {}" }, sample_src)
+  local rbuf = vim.fn.bufadd(sample_src)
+  vim.fn.bufload(rbuf)
+  local loaded_rules = rules.load(rbuf)
+  assert(loaded_rules and loaded_rules:find("pure functions and early returns", 1, true), "project rules failed to load from .git root")
+  vim.api.nvim_buf_delete(rbuf, { force = true })
+  vim.fn.delete(proj_dir, "rf")
+
+  -- 4C. stdio JSON-RPC MCP client handshake, tools/list, and tools/call integration
+  local mcp_py = [[
+import sys, json
+
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw or raw.startswith("Content-Length"):
+        continue
+    msg = json.loads(raw)
+    mid = msg.get("id")
+    method = msg.get("method", "")
+    if method == "initialize":
+        resp = {"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}, "serverInfo": {"name": "demo", "version": "1.0"}}}
+    elif method == "tools/list":
+        resp = {"jsonrpc": "2.0", "id": mid, "result": {"tools": [{"name": "echo_upper", "description": "Uppercase text", "inputSchema": {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}}}}]}}
+    elif method == "tools/call":
+        txt = msg.get("params", {}).get("arguments", {}).get("text", "")
+        resp = {"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": txt.upper()}]}}
+    else:
+        if mid is None:
+            continue
+        resp = {"jsonrpc": "2.0", "id": mid, "result": {}}
+    sys.stdout.write(json.dumps(resp) + "\n")
+    sys.stdout.flush()
+]]
+
+  local connected = false
+  mcp.connect("demo", { command = { "python3", "-u", "-c", mcp_py } }, function(ok)
+    connected = ok
+  end)
+  assert(vim.wait(3000, function() return connected end, 20), "MCP stdio handshake/tools/list failed")
+
+  local found_schema = false
+  for _, s in ipairs(tools.schemas()) do
+    if s["function"] and s["function"].name == "mcp__demo__echo_upper" then
+      found_schema = true
+    end
+  end
+  assert(found_schema, "MCP tool schema not bridged into agent.tools.schemas()")
+
+  local tool_output = nil
+  tools.execute({
+    name = "mcp__demo__echo_upper",
+    arguments = { text = "hola mcp" },
+  }, {}, function(res)
+    tool_output = res
+  end)
+  assert(vim.wait(2000, function() return tool_output ~= nil end, 20), "MCP tools/call timed out")
+  assert(tool_output == "HOLA MCP", "unexpected MCP tool result: " .. tostring(tool_output))
+
+  mcp.stop_all()
+end)
+
 vim.fn.delete(tmp_state)
 if #failures > 0 then
   io.stderr:write("SMOKE FAIL\n  - " .. table.concat(failures, "\n  - ") .. "\n")

@@ -8,6 +8,7 @@ local context = require("pi_agent.context")
 local completion = require("pi_agent.completion")
 local nes = require("pi_agent.nes")
 local chat = require("pi_agent.chat")
+local mcp = require("pi_agent.mcp")
 local icons = require("pi_agent.icons")
 local ui = require("pi_agent.ui")
 
@@ -287,10 +288,17 @@ function M.menu()
       run = completion.toggle,
     },
     {
-      label = "Cambiar modelo",
+      label = "Cambiar modelo (TUI)",
       icon = "model",
       hint = model_short .. (key_hint("models") and ("  " .. key_hint("models")) or ""),
       run = function() providers.select_model() end,
+    },
+    {
+      label = "Enrutamiento Multi-Modelo (FIM / NES / Chat)",
+      icon = "model",
+      hint = key_hint("router") or ":Pi router",
+      hint_hl = "PiAgentKey",
+      run = providers.select_role_model,
     },
     {
       label = "Nivel de thinking",
@@ -353,6 +361,8 @@ local subcommands = {
   "toggle",
   "complete",
   "nes",
+  "router",
+  "mcp",
   "open",
   "ask",
   "send",
@@ -427,6 +437,10 @@ local function dispatch_pi(cmd)
     M.send_selection("auto", rest ~= "" and rest or nil)
   elseif sub == "models" or sub == "model" then
     providers.select_model(rest == "refresh")
+  elseif sub == "router" then
+    providers.select_role_model()
+  elseif sub == "mcp" then
+    mcp.show_status()
   elseif sub == "thinking" then
     if rest ~= "" then
       agents.set_thinking(rest)

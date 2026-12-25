@@ -14,14 +14,13 @@ matched semantic icons — adapting to whatever agent backends are installed.
 
 ## Current state (2026-12-24)
 
-Working v0.3 (Phase 1 of Copilot-grade 4-phase roadmap on branch `feat/copilot-ai-suite`):
-modular standard Neovim plugin tree (`plugin/pi_agent.lua`, `lua/pi_agent/{api,ui,context,completion,agent}/`) +
-**Copilot-style Inline FIM Ghost-Text Completion** over non-blocking `curl` SSE
-streaming (`vim.system` + `vim.uv.new_timer()` debounce + `:kill()` cancellation +
-`virt_text`/`virt_lines` extmarks + lazy-load-safe `nvim-cmp`/`blink.cmp` `<Tab>`
-chaining + word/line partial accept + zero-config `pi auth` / env / `models.json`
-adapter resolution), alongside the adaptive minimalist UI & persistent floating TUI.
-Stopped after Phase 1 awaiting user confirmation before Phase 2 (NES).
+Working v0.4 (All 4 Phases complete + isolated Inline Edit + Side-by-Side Copilot Chat on `feat/copilot-ai-suite`):
+1. **Phase 1 — Inline FIM Ghost-Text Completion** (`completion/init.lua`, `ui/ghost.lua`, `context/fim.lua`, `api/sse.lua`)
+2. **Isolated Zero-Friction Inline Edit** (`inline_edit.lua` — `<C-i>` / `:InlineEdit`, 55x1 cursor float, live buffer streaming, atomic `undojoin`, auto-fading `line_hl_group`)
+3. **Phase 2 — Next Edit Suggestions (NES)** (`nes/init.lua` — `TextChanged`/`BufWritePost` edit deltas, margin sign + EOL preview, `<M-n>` jump-and-apply)
+4. **Phase 3 — Side-by-Side Copilot Chat & Autonomous Agent Loop** (`chat/init.lua` + `agent/{loop,tools,diff,mentions}.lua` — right-side split beside open code buffer, `@buffer`/`@selection`/`@diagnostics`/`@diff`/`@file:` mentions, `read_file`/`grep_search`/`edit_file`/`run_command` with destructive confirmation, live green/red buffer hunk diffs + `:AgentAccept`/`:AgentReject`)
+5. **Phase 4 — Multi-Model Role Routing, Project Rules & `stdio` MCP Client** (`api/init.lua` `resolve_role_provider`, `providers.select_role_model`, `context/rules.lua`, `mcp/init.lua` JSON-RPC 2.0 `stdio` tool bridge).
+All 18 deterministic headless integration tests in `tests/smoke.lua` pass (`SMOKE OK`).
 
 ## Architecture
 
@@ -48,9 +47,19 @@ lua/pi_agent/
 │   └── ghost.lua        -- extmark ghost-text renderer (inline virt_text + multiline virt_lines)
 ├── completion/
 │   └── init.lua         -- Phase 1 FIM engine: libuv debounce, :kill(), type-through shift, cmp-safe <Tab>/<C-Right>/<C-e>
+├── nes/
+│   └── init.lua         -- Phase 2 NES engine: edit delta tracker, margin sign + EOL preview, <M-n> jump-and-apply
 ├── inline_edit.lua      -- Isolated zero-friction Inline Edit (:InlineEdit / <C-i>, cursor float, SSE buffer stream, atomic undojoin)
+├── chat/
+│   └── init.lua         -- Side-by-side Copilot Chat vertical split beside code (:PiChat / :Pi chat / <leader>aC)
 ├── agent/
-│   └── init.lua         -- Reserved namespace for Phase 2 (NES), Phase 3 (Agent loop + hunk diffs), Phase 4 (MCP)
+│   ├── init.lua         -- Phase 3 agent setup entrypoint
+│   ├── diff.lua         -- Live green/red buffer hunk diff extmarks + :AgentAccept/:AgentReject (ga/gr)
+│   ├── mentions.lua     -- @buffer, @selection, @diagnostics, @diff, @file:<path> context expander
+│   ├── tools.lua        -- read_file, grep_search (rg), edit_file (SEARCH/REPLACE), run_command + MCP hook
+│   └── loop.lua         -- Multi-turn SSE tool-calling loop (OpenAI & Gemini + inline SEARCH/REPLACE fallback)
+├── mcp/
+│   └── init.lua         -- Phase 4 stdio JSON-RPC 2.0 MCP client bridging external tools into agent/tools.lua
 ├── terminal.lua         -- persistent native float/right/bottom TUI manager + bracketed-paste send_or_open
 ├── agents.lua           -- TUI backend detection (gentle-shell, pi, agy) & CLI builder
 ├── state.lua            -- persisted selection state (stdpath("data")/pi-agent/state.json or $PI_AGENT_STATE_FILE)
@@ -111,6 +120,28 @@ odd/tasks/copilot-ai-suite.md -- 4-phase ODD roadmap (T1 done, T2 blocked awaiti
 
 ## Changelog
 
+- **2026-12-24 — Phases 2, 3, and 4 + Side-by-Side Copilot Chat Mode (v0.4).**
+  Completed the full 4-phase Copilot-grade AI architecture plus side-by-side
+  Copilot Chat panel on branch `feat/copilot-ai-suite`:
+  - **Phase 2 (`lua/pi_agent/nes/init.lua`, commit `bf02437`)**: Next Edit
+    Suggestions tracking `TextChanged`/`BufWritePost` deltas, rendering target-line
+    `sign_text` + EOL preview, and `<M-n>` jump-and-apply with single-step undo.
+  - **Phase 3 + Copilot Chat (`lua/pi_agent/chat/init.lua`, `lua/pi_agent/agent/{diff,mentions,tools,loop,init}.lua`, commit `057570f`)**:
+    Right-hand vertical split chat panel (`:PiChat` / `:Pi chat` / `<leader>aC`)
+    keeping the active code window open on the left; `@buffer`, `@selection`,
+    `@diagnostics`, `@diff`, and `@file:path` mentions; native multi-turn SSE
+    tool calling (`read_file`, `grep_search` via `rg`, `edit_file` SEARCH/REPLACE,
+    `run_command` with `ui.select` destructive-command confirmation); and live
+    green/red buffer hunk diffs (`PiAgentDiffAdd` + `PiAgentDiffDelete` virtual
+    lines) with `:AgentAccept` / `:AgentReject` and buffer-local `ga` / `gr`.
+  - **Phase 4 (`lua/pi_agent/context/rules.lua`, `lua/pi_agent/mcp/init.lua`, `api/init.lua`, `providers.lua`)**:
+    Multi-model role routing (`models.{fim,nes,chat}` + live `:Pi router` /
+    `<leader>aM` selector), automatic `.nvim-ai.md` / `.cursorrules` / `AGENTS.md`
+    project rules injection (`vim.fs.root` + `mtime` cache), and `stdio` JSON-RPC
+    2.0 MCP client bridging external tools (`mcp__<server>__<tool>`) into the
+    autonomous agent.
+  - Verified with 18/18 passing checks in `tests/smoke.lua` (`SMOKE OK`) and
+    against the user's live NvChad setup.
 - **2026-12-24 — Isolated Zero-Friction Inline Edit (`lua/pi_agent/inline_edit.lua`).**
   Added a self-contained Inline Edit / Inline Prompt module (`:InlineEdit` + `<C-i>`
   in `n` and `v` modes) without modifying any existing modules outside a 1-line

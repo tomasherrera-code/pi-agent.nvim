@@ -21,6 +21,20 @@ adapting automatically to your active colorscheme.
   cursor float in Normal and Visual modes that streams code replacements/generations
   directly into the buffer with single-step native `u` undo (`undojoin`) and a
   subtle temporary line highlight that auto-fades after 1.5s or on `InsertEnter`.
+- **Next Edit Suggestions — NES (Phase 2, `<M-n>`)** — Tracks buffer edits
+  (`TextChanged` / `BufWritePost`), predicts follow-up modifications on other
+  lines (call sites, imports, types) with a margin sign + EOL preview, and jumps
+  + applies atomically on `<M-n>`.
+- **Side-by-Side Copilot Chat & Autonomous Agent (Phase 3, `<leader>aC` / `:PiChat`)** —
+  Vertical split panel right beside your open code buffer with `@buffer`,
+  `@selection`, `@diagnostics`, `@diff`, and `@file:path` mentions, native SSE
+  tool calling (`read_file`, `grep_search`, `edit_file` SEARCH/REPLACE,
+  `run_command` with destructive confirmation), and live green/red diff hunks
+  directly in your code buffer (`:AgentAccept` / `:AgentReject` or `ga` / `gr`).
+- **Multi-Model Routing, Project Rules & `stdio` MCP Client (Phase 4)** —
+  Route fast models for FIM/NES and reasoning models for Chat/Agent (`:Pi router`
+  / `<leader>aM`), auto-load `.nvim-ai.md` / `.cursorrules` / `AGENTS.md`, and
+  connect external JSON-RPC MCP tool servers over `stdio` (`:Pi mcp`).
 - **Adaptive minimalist UI** — Links to `NormalFloat`, `FloatBorder`,
   `FloatTitle`, and `Comment` so windows match any system/editor theme (dark or
   light). Optional `"rose"` preset preserves the original `Gentle-shell.lua`
@@ -151,6 +165,10 @@ Unified `:Pi` command (with `<Tab>` completion and visual range support):
 | Command | Action |
 | --- | --- |
 | `:Pi` | Open the quick Action Palette |
+| `:Pi chat [open\|close\|reset\|prompt]` | Toggle side-by-side Copilot Chat beside your code (`:PiChat`, `<leader>aC`) |
+| `:AgentAccept [all]` / `:AgentReject [all]` | Accept or reject visual green/red diff hunks (`ga` / `gr` in buffer) |
+| `:Pi nes [toggle\|trigger\|apply\|dismiss]` | Next Edit Suggestions (`<M-n>` jump & apply) |
+| `:Pi router` / `:Pi mcp` | Live multi-model role router (`FIM`/`NES`/`Chat`) & MCP server status |
 | `:Pi toggle` | Show / hide the persistent agent TUI |
 | `:InlineEdit [prompt]` | Stream an inline edit/generation at cursor or visual range (`<C-i>` in `n`/`v`) |
 | `:Pi complete [on\|off\|toggle\|trigger]` | Manage or force-trigger inline FIM ghost-text completion |
@@ -173,8 +191,12 @@ Legacy commands (`:PiAgent`, `:PiAgentToggle`, `:PiAgentAsk`, `:PiAgentModels`,
 | Key | Mode | Action |
 | --- | --- | --- |
 | `<Space>` | n | `󰍜` Quick Action Palette |
+| `C` | n / x | `󰭹` Toggle Copilot Chat side panel (pre-attaches selection in Visual) |
 | `t` | n / t | `󰚩` Toggle agent terminal |
 | `i` | n | `󱜙` Toggle inline FIM ghost-text completion |
+| `<C-i>` | n / v | `󰏫` Zero-friction Inline Edit float at cursor |
+| `<M-n>` | n / i | `󰁔` Jump & apply Next Edit Suggestion (NES) |
+| `M` | n | `󰘦` Multi-Model Role Router (`FIM` / `NES` / `Chat`) |
 | `a` | n | `󰭹` Ask about current file |
 | `a` | x | `󰒅` Send selection (inline if `pi.nvim`, else TUI) |
 | `v` | x | `` Send selection to TUI |

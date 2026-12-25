@@ -479,4 +479,70 @@ function M.manage()
   end)
 end
 
+--- Live Phase 4 Multi-Model Role Router selector (FIM vs NES vs Chat/Agent).
+function M.select_role_model()
+  local config = require("pi_agent.config")
+  local api = require("pi_agent.api")
+  local mcfg = config.current.models or {}
+
+  local function fmt_role(r)
+    local entry = mcfg[r] or {}
+    if entry.provider or entry.model then
+      return string.format("%s / %s", entry.provider or "auto", entry.model or "default")
+    end
+    return "auto"
+  end
+
+  local roles = {
+    { id = "fim", label = "FIM · Autocompletado inline", icon = "completion", hint = fmt_role("fim") },
+    { id = "nes", label = "NES · Next Edit Suggestions", icon = "send", hint = fmt_role("nes") },
+    { id = "chat", label = "Chat & Agente autónomo", icon = "ask", hint = fmt_role("chat") },
+  }
+
+  ui.select(roles, {
+    title = "Enrutamiento Multi-Modelo",
+    icon = "model",
+  }, function(role_choice)
+    if not role_choice then
+      return
+    end
+    local provs = {
+      { id = "auto", label = "Auto (detección inteligente)", icon = "default", model = nil },
+    }
+    for name, spec in pairs((config.current.api and config.current.api.providers) or {}) do
+      table.insert(provs, {
+        id = name,
+        label = name,
+        icon = "model",
+        hint = spec.model,
+        default_model = spec.model,
+      })
+    end
+    ui.select(provs, {
+      title = "Proveedor para " .. role_choice.id,
+      icon = "providers",
+    }, function(p_choice)
+      if not p_choice then
+        return
+      end
+      if p_choice.id == "auto" then
+        api.set_role_model(role_choice.id, nil, nil)
+        ui.echo("check", string.format("Rol %s -> auto", role_choice.id), "PiAgentActive")
+        return
+      end
+      vim.ui.input({
+        prompt = "Modelo para " .. role_choice.id .. " en " .. p_choice.id .. ": ",
+        default = p_choice.default_model or "",
+      }, function(model_id)
+        if not model_id then
+          return
+        end
+        model_id = vim.trim(model_id)
+        api.set_role_model(role_choice.id, p_choice.id, model_id ~= "" and model_id or p_choice.default_model)
+        ui.echo("check", string.format("Rol %s -> %s / %s", role_choice.id, p_choice.id, model_id), "PiAgentActive")
+      end)
+    end)
+  end)
+end
+
 return M

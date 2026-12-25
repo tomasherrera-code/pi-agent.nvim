@@ -224,6 +224,79 @@ function M.clear_auth_cache()
   auto_provider_winner = nil
 end
 
+--- Update live multi-model routing for a specific role (`"fim"`, `"nes"`, or `"chat"`).
+--- @param role "fim"|"nes"|"chat"
+--- @param provider_name string|nil
+--- @param model_id string|nil
+function M.set_role_model(role, provider_name, model_id)
+  config.current.models = config.current.models or {}
+  config.current.models[role] = {
+    provider = provider_name,
+    model = model_id,
+  }
+  if role == "fim" then
+    if provider_name then
+      config.current.completion.provider = provider_name
+    end
+    config.current.completion.model = model_id
+  end
+end
+
+--- Resolve provider & model for a specific role (`"fim"`, `"nes"`, or `"chat"`).
+--- Allows routing an ultrafast model for FIM/NES and a reasoning model for Chat/Agent.
+--- @param role "fim"|"nes"|"chat"
+--- @param cb fun(resolved: table|nil, err: string|nil)
+function M.resolve_role_provider(role, cb)
+  local mcfg = (config.current.models and config.current.models[role]) or {}
+  local providers = (config.current.api and config.current.api.providers) or {}
+  local role_prov = mcfg.provider
+
+  if role_prov and role_prov ~= "" and role_prov ~= "auto" then
+    local spec = providers[role_prov] or load_models_json_provider(role_prov)
+    if not spec then
+      cb(nil, "Unknown provider '" .. tostring(role_prov) .. "' for role " .. tostring(role))
+      return
+    end
+    local function finish(key)
+      local merged = vim.deepcopy(spec)
+      merged.name = role_prov
+      if mcfg.model and mcfg.model ~= "" then
+        merged.model = mcfg.model
+      end
+      merged.api_key = key
+      cb(merged, nil)
+    end
+    local sync_key = resolve_sync_key(spec)
+    if sync_key or spec.allow_unauthenticated then
+      finish(sync_key or "")
+      return
+    end
+    resolve_pi_auth_key(spec.pi_auth_provider or role_prov, function(pi_key)
+      if pi_key then
+        finish(pi_key)
+      else
+        cb(nil, "No API key found for provider '" .. tostring(role_prov) .. "'")
+      end
+    end)
+    return
+  end
+
+  M.resolve_fim_provider(function(resolved, err)
+    if not resolved then
+      cb(nil, err)
+      return
+    end
+    local copy = vim.deepcopy(resolved)
+    if mcfg.model and mcfg.model ~= "" then
+      copy.model = mcfg.model
+    elseif role == "chat" and copy.name == "google" and copy.model == "gemini-2.5-flash-lite" then
+      -- Default to stronger reasoning model for Chat/Agent when auto-routed on Google.
+      copy.model = "gemini-2.5-flash"
+    end
+    cb(copy, nil)
+  end)
+end
+
 --- Stream a Fill-In-the-Middle completion using the resolved provider adapter.
 --- @param ctx table FIM context from `pi_agent.context.fim`
 --- @param callbacks table { on_delta: fun(delta: string, acc: string), on_done?: fun(acc: string), on_error?: fun(err: string) }
