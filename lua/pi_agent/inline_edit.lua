@@ -560,6 +560,9 @@ function M.prompt(cmd_opts)
   local target_win = vim.api.nvim_get_current_win()
   local target_buf = vim.api.nvim_get_current_buf()
   if vim.bo[target_buf].buftype ~= "" then
+    vim.api.nvim_echo({
+      { " pi: abrí un buffer de código normal para usar el agente en el cursor", "Comment" },
+    }, false, {})
     return nil, nil
   end
 
