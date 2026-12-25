@@ -416,6 +416,136 @@ httpd.serve_forever()
   end
 end)
 
+-- 15. Isolated Inline Edit (lua/pi_agent/inline_edit.lua): cursor float, visual/normal
+--     context, multi-chunk SSE buffer streaming with fence stripping, temporary
+--     line_hl_group extmark cleared on InsertEnter/timer, and single-step atomic `u` undo.
+check("inline_edit_e2e", function()
+  local inline_edit = require("pi_agent.inline_edit")
+  local cfg = require("pi_agent.config").current
+
+  local cmds = vim.api.nvim_get_commands({ builtin = false })
+  assert(cmds.InlineEdit, "missing :InlineEdit command")
+
+  local has_n, has_x = false, false
+  for _, m in ipairs(vim.api.nvim_get_keymap("n")) do
+    if m.lhs == "<C-I>" or m.lhs == "<Tab>" then
+      if m.desc and m.desc:find("Inline Edit", 1, true) then has_n = true end
+    end
+  end
+  for _, m in ipairs(vim.api.nvim_get_keymap("x")) do
+    if m.lhs == "<C-I>" or m.lhs == "<Tab>" then
+      if m.desc and m.desc:find("Inline Edit", 1, true) then has_x = true end
+    end
+  end
+  assert(has_n and has_x, "missing <C-i> Inline Edit keymaps in Normal/Visual modes")
+
+  local py_server = [[
+import http.server, socketserver, time
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args): pass
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        body = self.rfile.read(length).decode("utf-8", "replace")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        chunks = [
+            b'data: {"choices":[{"delta":{"content":"```lua\\n"}}]}\n\n',
+            b'data: {"choices":[{"delta":{"content":"local function sum(a, b)\\n"}}]}\n\n',
+            b'data: {"choices":[{"delta":{"content":"  return a + b\\nend"}}]}\n\n',
+            b'data: {"choices":[{"delta":{"content":"\\n```"}}]}\n\n',
+            b'data: [DONE]\n\n',
+        ]
+        for c in chunks:
+            self.wfile.write(c)
+            self.wfile.flush()
+            time.sleep(0.02)
+
+httpd = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+httpd.daemon_threads = True
+print("PORT=" + str(httpd.server_address[1]), flush=True)
+httpd.serve_forever()
+]]
+
+  local port = nil
+  local srv = vim.system({ "python3", "-u", "-c", py_server }, {
+    text = true,
+    stdout = function(_, data)
+      if data and not port then
+        local p = data:match("PORT=(%d+)")
+        if p then port = tonumber(p) end
+      end
+    end,
+  })
+  assert(vim.wait(3000, function() return port ~= nil end, 20), "inline_edit mock server failed to bind")
+
+  local ok_run, run_err = pcall(function()
+    cfg.completion.provider = "inline_edit_mock"
+    cfg.api.providers.inline_edit_mock = {
+      api_type = "openai",
+      endpoint = string.format("http://127.0.0.1:%d/v1/chat/completions", port),
+      model = "mock-edit",
+      api_key = "test-key",
+    }
+
+    local buf = vim.api.nvim_create_buf(true, false)
+    vim.api.nvim_buf_set_name(buf, "/tmp/pi_inline_edit_e2e.lua")
+    vim.bo[buf].filetype = "lua"
+    local orig = {
+      "-- header",
+      "local function add(a, b) return a+b end",
+      "-- footer",
+    }
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, orig)
+    vim.api.nvim_set_current_buf(buf)
+    vim.api.nvim_win_set_cursor(0, { 2, 0 })
+
+    -- Open cursor-relative floating input and verify geometry before submitting.
+    local prompt_win, prompt_buf = inline_edit.prompt()
+    assert(prompt_win and vim.api.nvim_win_is_valid(prompt_win), "inline_edit prompt window did not open")
+    local wcfg = vim.api.nvim_win_get_config(prompt_win)
+    -- Neovim normalizes `relative = "cursor"` to `relative = "win"` in `nvim_win_get_config`.
+    assert((wcfg.relative == "cursor" or wcfg.relative == "win") and wcfg.height == 1 and wcfg.width == 55, "expected 55x1 cursor-relative float")
+
+    vim.api.nvim_buf_set_lines(prompt_buf, 0, -1, false, { "Rename add to sum and format multiline" })
+    inline_edit._submit_active()
+    assert(not vim.api.nvim_win_is_valid(prompt_win), "prompt float must close on submit")
+
+    local done = vim.wait(3000, function()
+      return not inline_edit.is_streaming()
+        and vim.api.nvim_buf_line_count(buf) == 5
+    end, 20)
+    assert(done, "inline_edit streaming did not finish as expected")
+
+    local edited = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+    assert(edited[1] == "-- header", "header must remain intact")
+    assert(edited[2] == "local function sum(a, b)", "fences must be stripped and code streamed: got " .. tostring(edited[2]))
+    assert(edited[3] == "  return a + b" and edited[4] == "end", "multiline body mismatch")
+    assert(edited[5] == "-- footer", "footer must remain intact")
+
+    -- Temporary line_hl_group extmarks must exist right after stream finishes,
+    -- and clear immediately upon InsertEnter.
+    local marks_before = vim.api.nvim_buf_get_extmarks(buf, inline_edit.namespace(), 0, -1, { details = true })
+    assert(#marks_before >= 1 and marks_before[1][4].line_hl_group ~= nil, "expected line_hl_group extmarks during/after stream")
+    vim.api.nvim_exec_autocmds("InsertEnter", { buffer = buf })
+    local marks_after = vim.api.nvim_buf_get_extmarks(buf, inline_edit.namespace(), 0, -1, {})
+    assert(#marks_after == 0, "InsertEnter must auto-clear inline_edit line highlights")
+
+    -- Single native `u` (undo) must restore the entire 4-chunk stream back to `orig` in ONE step!
+    vim.cmd("silent undo")
+    local restored = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+    assert(vim.deep_equal(restored, orig), "single undo failed to restore original lines atomically: " .. vim.inspect(restored))
+
+    vim.api.nvim_buf_delete(buf, { force = true })
+  end)
+
+  pcall(function() srv:kill(9) end)
+  if not ok_run then
+    error(run_err)
+  end
+end)
+
 vim.fn.delete(tmp_state)
 if #failures > 0 then
   io.stderr:write("SMOKE FAIL\n  - " .. table.concat(failures, "\n  - ") .. "\n")

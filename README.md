@@ -17,6 +17,10 @@ adapting automatically to your active colorscheme.
   0ms type-through prefix shifting, `<Tab>` full accept (conflict-free with
   `nvim-cmp` / `blink.cmp`), `<C-Right>` word-by-word accept, `<M-Right>` line
   accept, and `<C-e>` dismiss.
+- **Zero-Friction Inline Edit (`<C-i>` / `:InlineEdit`)** — Compact 1-line
+  cursor float in Normal and Visual modes that streams code replacements/generations
+  directly into the buffer with single-step native `u` undo (`undojoin`) and a
+  subtle temporary line highlight that auto-fades after 1.5s or on `InsertEnter`.
 - **Adaptive minimalist UI** — Links to `NormalFloat`, `FloatBorder`,
   `FloatTitle`, and `Comment` so windows match any system/editor theme (dark or
   light). Optional `"rose"` preset preserves the original `Gentle-shell.lua`
@@ -148,6 +152,7 @@ Unified `:Pi` command (with `<Tab>` completion and visual range support):
 | --- | --- |
 | `:Pi` | Open the quick Action Palette |
 | `:Pi toggle` | Show / hide the persistent agent TUI |
+| `:InlineEdit [prompt]` | Stream an inline edit/generation at cursor or visual range (`<C-i>` in `n`/`v`) |
 | `:Pi complete [on\|off\|toggle\|trigger]` | Manage or force-trigger inline FIM ghost-text completion |
 | `:Pi ask [prompt]` | Ask about the current buffer |
 | `:'<,'>Pi [send] [prompt]` | Send visual selection + prompt |

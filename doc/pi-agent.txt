@@ -42,6 +42,13 @@ COMMANDS                                        *pi-agent-commands*
                                                 *:PiCompleteToggle*
 :PiCompleteToggle   Toggle Copilot-style inline FIM ghost-text completion.
 
+                                                *:InlineEdit*
+:[range]InlineEdit [prompt]
+                    Open a 1-line cursor float (or run `[prompt]` directly)
+                    and stream the resulting code directly into the buffer.
+                    Supports single-step native `u` undo. Default keymap:
+                    `<C-i>` in Normal and Visual modes (`inline_edit.keymap`).
+
 Legacy commands remain supported:
   |:PiAgent|, |:PiAgentToggle|, |:PiAgentAsk|, |:PiAgentModels|,
   |:PiAgentThinking|, |:PiAgentProviders|, |:PiAgentResume|,

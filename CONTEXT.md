@@ -48,6 +48,7 @@ lua/pi_agent/
 │   └── ghost.lua        -- extmark ghost-text renderer (inline virt_text + multiline virt_lines)
 ├── completion/
 │   └── init.lua         -- Phase 1 FIM engine: libuv debounce, :kill(), type-through shift, cmp-safe <Tab>/<C-Right>/<C-e>
+├── inline_edit.lua      -- Isolated zero-friction Inline Edit (:InlineEdit / <C-i>, cursor float, SSE buffer stream, atomic undojoin)
 ├── agent/
 │   └── init.lua         -- Reserved namespace for Phase 2 (NES), Phase 3 (Agent loop + hunk diffs), Phase 4 (MCP)
 ├── terminal.lua         -- persistent native float/right/bottom TUI manager + bracketed-paste send_or_open
@@ -110,6 +111,24 @@ odd/tasks/copilot-ai-suite.md -- 4-phase ODD roadmap (T1 done, T2 blocked awaiti
 
 ## Changelog
 
+- **2026-12-24 — Isolated Zero-Friction Inline Edit (`lua/pi_agent/inline_edit.lua`).**
+  Added a self-contained Inline Edit / Inline Prompt module (`:InlineEdit` + `<C-i>`
+  in `n` and `v` modes) without modifying any existing modules outside a 1-line
+  registration in `lua/pi_agent/init.lua`:
+  - Reuses `pi_agent.api.resolve_fim_provider`, `pi_agent.api.sse.stream_request`,
+    and `pi_agent.api.adapters.{openai,gemini}.extract_delta` (zero HTTP/SSE
+    duplication).
+  - Opens a 55x1 rounded `relative = "cursor"` prompt float starting in Insert
+    mode (`<CR>` submits, `<Esc>` cancels).
+  - Captures visual selection (or current line: generates when blank, edits when
+    non-empty) + `filetype` + 35 lines before/after.
+  - Streams pure code directly into the buffer, strips markdown fences, groups
+    all streamed chunks into a single native `u` undo step (`undolevels` boundary +
+    `undojoin`), and highlights modified lines with `PiAgentInlineEditHl`
+    (`line_hl_group` extmarks) that auto-clear after 1.5s or on `InsertEnter`.
+  - Verified via Check #15 in `tests/smoke.lua` (`SMOKE OK`, 15/15) and in live NvChad.
+  Files: `lua/pi_agent/inline_edit.lua`, `lua/pi_agent/init.lua`, `tests/smoke.lua`,
+  `README.md`, `doc/pi-agent.txt`, `odd/tasks/copilot-ai-suite.md`, this file.
 - **2026-12-24 — Phase 1 MVP: Modular AI architecture & Copilot-style Inline FIM Ghost-Text Completion (v0.3).**
   Reorganized into standard Neovim plugin subpackages (`plugin/pi_agent.lua`,
   `lua/pi_agent/{api,ui,context,completion,agent}/`) and implemented Phase 1 of
