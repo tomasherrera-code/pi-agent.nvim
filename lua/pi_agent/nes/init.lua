@@ -267,11 +267,7 @@ local function build_nes_request(provider, bufnr, cursor_row)
 end
 
 local function resolve_nes_provider(cb)
-  if api.resolve_role_provider then
-    api.resolve_role_provider("nes", cb)
-  else
-    api.resolve_fim_provider(cb)
-  end
+  api.resolve_fim_provider(cb)
 end
 
 --- Trigger a Next Edit Suggestion evaluation (debounced unless `opts.immediate = true`).

@@ -125,12 +125,7 @@ M.defaults = {
     input_height = 4,
     enable_tools = true,
   },
-  -- Phase 4: Multi-Model Role Routing, Project Rules, and MCP stdio servers.
-  models = {
-    fim = { provider = nil, model = nil },  -- ultrafast inline completion model
-    nes = { provider = nil, model = nil },  -- fast Next Edit Suggestion model
-    chat = { provider = nil, model = nil }, -- reasoning model for Copilot Chat & Agent loop
-  },
+  -- Phase 4: Project Rules and MCP stdio servers.
   rules = {
     enabled = true,
     files = { ".nvim-ai.md", ".cursorrules", "AGENTS.md" },
@@ -180,14 +175,12 @@ M.defaults = {
     mappings = {
       menu = "<Space>",
       chat = "C",
-      ask = "a",
+      cursor = "a",
       send_tui = "v",
       toggle = "t",
       complete = "i",
       resume = "r",
-      continue = "R",
       models = "m",
-      router = "M",
       providers = "p",
       thinking = "h",
       status = "S",

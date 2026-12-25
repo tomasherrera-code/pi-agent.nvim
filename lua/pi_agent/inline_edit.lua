@@ -1,7 +1,8 @@
--- Isolated zero-friction Inline Edit / Inline Prompt module (`:InlineEdit` / `<C-i>`).
--- Reuses `pi_agent.api` (provider/auth resolution), `pi_agent.api.sse` (`curl` + `vim.system`
--- non-blocking SSE streamer), and `pi_agent.api.adapters.{openai,gemini}` without duplicating
--- any HTTP or SSE framing code.
+-- Unified "At the Cursor" AI module (`<leader>aa`, `<C-i>`, `:InlineEdit`, `:Pi cursor`).
+-- Invokes the AI directly over the cursor line or visual selection to ask questions OR request edits:
+--   * Questions (`<<ANSWER>>`): stream as virtual lines directly below the cursor line WITHOUT modifying the file.
+--   * Code additions/changes (`<<INSERT>>` / `<<REPLACE>>`): stream directly into the buffer UNSAVED with a
+--     single atomic `u` undo step (`undolevels` boundary + `undojoin`) and auto-fading line highlight.
 local config = require("pi_agent.config")
 local api = require("pi_agent.api")
 local sse = require("pi_agent.api.sse")
@@ -21,7 +22,7 @@ local defaults = {
   context_lines = 35,
   clear_hl_ms = 1500,
   max_tokens = 1024,
-  provider = nil, -- nil = reuse active `api.resolve_fim_provider`
+  provider = nil,
   model = nil,
 }
 
@@ -29,15 +30,23 @@ local cfg = vim.deepcopy(defaults)
 local active_stream = nil
 local active_prompt = nil
 local hl_clear_seq = 0
+local virtual_answer_bufs = {}
 
 local SYSTEM_PROMPT = table.concat({
-  "You are an in-buffer code transformation and generation engine inside Neovim.",
-  "Return ONLY the raw replacement/generated code that belongs in the target block.",
-  "Strict rules:",
-  "1. Output ONLY pure code — zero prose, zero explanations, zero comments about what you changed.",
-  "2. NEVER wrap the output in markdown fences (no ``` or ```lang).",
-  "3. Preserve the exact base indentation and coding style of the surrounding context.",
-  "4. Do NOT repeat lines from <CONTEXT_BEFORE> or <CONTEXT_AFTER>.",
+  "You are an 'At the Cursor' AI assistant inside Neovim. The user invokes you on a cursor line or selected block either to ASK A QUESTION or to WRITE / MODIFY CODE.",
+  "Choose ONE mode on the very first line of your output:",
+  "",
+  "1. QUESTION / EXPLANATION (user asks what code does, why an error happens, review, etc., without asking to modify the buffer):",
+  "   First line MUST be: <<ANSWER>>",
+  "   Followed by a concise, direct explanation in the user's language (no surrounding markdown document header needed).",
+  "",
+  "2. ADD / INSERT NEW CODE (user asks to add/create/generate new code while on an existing non-empty line that should NOT be deleted):",
+  "   First line MUST be: <<INSERT>>",
+  "   Followed ONLY by the raw new code to insert below the cursor line (no ``` fences, no prose, exact indentation).",
+  "",
+  "3. EDIT / REPLACE CODE (user asks to change/fix/refactor the selected block or current line, or the target cursor line is empty):",
+  "   First line MUST be: <<REPLACE>>",
+  "   Followed ONLY by the raw replacement code (no ``` fences, no prose, exact base indentation, do NOT repeat <CONTEXT_BEFORE> or <CONTEXT_AFTER>).",
 }, "\n")
 
 function M.namespace()
@@ -48,21 +57,116 @@ function M.is_streaming()
   return active_stream ~= nil
 end
 
-local function ensure_highlight()
-  vim.api.nvim_set_hl(0, "PiAgentInlineEditHl", { link = "DiffAdd", default = true })
+function M.has_virtual_answer(bufnr)
+  bufnr = bufnr or vim.api.nvim_get_current_buf()
+  return virtual_answer_bufs[bufnr] == true
 end
 
---- Clear temporary modified-line highlights on `bufnr` (or all buffers when nil).
+local function ensure_highlights()
+  vim.api.nvim_set_hl(0, "PiAgentInlineEditHl", { link = "DiffAdd", default = true })
+  vim.api.nvim_set_hl(0, "PiAgentAnswerVirt", { link = "DiagnosticInfo", default = true })
+end
+
+local function clear_answer_keymaps(bufnr)
+  if virtual_answer_bufs[bufnr] then
+    virtual_answer_bufs[bufnr] = nil
+    if vim.api.nvim_buf_is_valid(bufnr) then
+      pcall(vim.keymap.del, "n", "q", { buffer = bufnr })
+      pcall(vim.keymap.del, "n", "<Esc>", { buffer = bufnr })
+    end
+  end
+end
+
+--- Clear temporary modified-line highlights and/or virtual answer lines on `bufnr`.
 --- @param bufnr integer|nil
 function M.clear_highlights(bufnr)
-  if bufnr and vim.api.nvim_buf_is_valid(bufnr) then
-    pcall(vim.api.nvim_buf_clear_namespace, bufnr, ns, 0, -1)
+  if bufnr then
+    clear_answer_keymaps(bufnr)
+    if vim.api.nvim_buf_is_valid(bufnr) then
+      pcall(vim.api.nvim_buf_clear_namespace, bufnr, ns, 0, -1)
+    end
     return
   end
   for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    clear_answer_keymaps(b)
     if vim.api.nvim_buf_is_valid(b) then
       pcall(vim.api.nvim_buf_clear_namespace, b, ns, 0, -1)
     end
+  end
+end
+
+M.dismiss_answer = M.clear_highlights
+
+local function wrap_text_line(line, max_w)
+  if vim.fn.strdisplaywidth(line) <= max_w then
+    return { line }
+  end
+  local out = {}
+  local cur = ""
+  for word in line:gmatch("%S+") do
+    local candidate = (cur == "") and word or (cur .. " " .. word)
+    if vim.fn.strdisplaywidth(candidate) > max_w and cur ~= "" then
+      table.insert(out, cur)
+      cur = word
+    else
+      cur = candidate
+    end
+  end
+  if cur ~= "" then
+    table.insert(out, cur)
+  end
+  return #out > 0 and out or { line }
+end
+
+local function render_virtual_answer(bufnr, anchor_line1, text, is_final)
+  if not vim.api.nvim_buf_is_valid(bufnr) then
+    return
+  end
+  ensure_highlights()
+  local total = vim.api.nvim_buf_line_count(bufnr)
+  local row0 = math.max(0, math.min(anchor_line1 - 1, total - 1))
+  local max_w = math.max(36, math.min(82, vim.o.columns - 10))
+
+  local vlines = {}
+  local raw_lines = vim.split((text or ""):gsub("\r\n", "\n"), "\n", { plain = true })
+  for _, rl in ipairs(raw_lines) do
+    for _, wl in ipairs(wrap_text_line(rl, max_w)) do
+      table.insert(vlines, {
+        { "  │ ", "PiAgentIcon" },
+        { wl, "PiAgentAnswerVirt" },
+      })
+    end
+  end
+
+  if is_final then
+    table.insert(vlines, {
+      { "  ╰─ ", "PiAgentIcon" },
+      { "q / Esc cerrar respuesta", "PiAgentMuted" },
+    })
+  end
+
+  if #vlines == 0 then
+    return
+  end
+
+  vim.api.nvim_buf_clear_namespace(bufnr, ns, 0, -1)
+  pcall(vim.api.nvim_buf_set_extmark, bufnr, ns, row0, 0, {
+    virt_lines = vlines,
+    priority = 250,
+  })
+
+  if not virtual_answer_bufs[bufnr] then
+    virtual_answer_bufs[bufnr] = true
+    local dismiss = function()
+      M.clear_highlights(bufnr)
+    end
+    vim.keymap.set("n", "q", dismiss, { buffer = bufnr, nowait = true, silent = true })
+    vim.keymap.set("n", "<Esc>", dismiss, { buffer = bufnr, nowait = true, silent = true })
+    vim.api.nvim_create_autocmd("InsertEnter", {
+      buffer = bufnr,
+      once = true,
+      callback = dismiss,
+    })
   end
 end
 
@@ -70,7 +174,7 @@ local function mark_lines(bufnr, start0, end0)
   if not vim.api.nvim_buf_is_valid(bufnr) then
     return
   end
-  ensure_highlight()
+  ensure_highlights()
   vim.api.nvim_buf_clear_namespace(bufnr, ns, 0, -1)
   local total = vim.api.nvim_buf_line_count(bufnr)
   local last = math.min(total - 1, math.max(start0, end0 - 1))
@@ -87,7 +191,7 @@ local function schedule_auto_clear(bufnr)
   local seq = hl_clear_seq
 
   vim.defer_fn(function()
-    if seq == hl_clear_seq then
+    if seq == hl_clear_seq and not virtual_answer_bufs[bufnr] then
       M.clear_highlights(bufnr)
     end
   end, cfg.clear_hl_ms or 1500)
@@ -103,11 +207,6 @@ local function schedule_auto_clear(bufnr)
   end
 end
 
---- Strip accidental markdown fences (` ```lang ... ``` `) from streamed LLM code.
---- Returns `nil` while only an incomplete opening fence has arrived so the buffer never flashes empty.
---- @param raw string
---- @param is_final boolean
---- @return string|nil
 local function sanitize_code(raw, is_final)
   if not raw or raw == "" then
     return nil
@@ -127,13 +226,11 @@ local function sanitize_code(raw, is_final)
   end
 
   if not is_final then
-    -- Hold back a trailing partial closing fence (`\n``) until more bytes arrive.
     s = s:gsub("\n[ \t]*`+$", "")
   end
   s = s:gsub("\n?[ \t]*```+%s*$", "")
   s = s:gsub("^```+%s*", "")
 
-  -- Single-line "`code`" backtick wrapper guard (avoids touching multiline template literals).
   if is_final and not s:find("\n", 1, true) and s:match("^`[^`]+`$") then
     s = s:sub(2, -2)
   end
@@ -145,10 +242,44 @@ local function sanitize_code(raw, is_final)
   return s
 end
 
+--- Classify streamed output into `"answer"`, `"insert"`, or `"replace"` + payload.
+--- Holds back output while a partial leading `<<...>>` header is still arriving.
+--- @param raw string
+--- @param is_final boolean
+--- @return string|nil mode, string|nil payload
+local function classify_stream(raw, is_final)
+  if not raw or raw == "" then
+    return nil, nil
+  end
+  local s = raw:gsub("\r\n", "\n")
+  local trimmed = s:gsub("^%s+", "")
+
+  if trimmed:sub(1, 2) == "<<" and not trimmed:find(">>", 1, true) then
+    if not is_final and #trimmed < 18 then
+      return nil, nil
+    end
+  end
+
+  local tag, rest = trimmed:match("^<<([A-Z_]+)>>[ \t]*\n?(.*)$")
+  if tag == "ANSWER" then
+    local ans = vim.trim(rest or "")
+    if ans == "" and not is_final then
+      return "answer", nil
+    end
+    return "answer", rest:gsub("^\n+", ""):gsub("%s+$", "")
+  elseif tag == "INSERT" then
+    return "insert", sanitize_code(rest, is_final)
+  elseif tag == "REPLACE" or tag == "CODE" then
+    return "replace", sanitize_code(rest, is_final)
+  end
+
+  return "replace", sanitize_code(s, is_final)
+end
+
 local function build_user_prompt(ctx, instruction)
   local ft = ctx.filetype ~= "" and ctx.filetype or "text"
   local parts = {
-    string.format("Filetype: %s", ft),
+    string.format("Filetype: %s | Selection mode: %s", ft, ctx.is_visual and "visual_selection" or "cursor_line"),
     "<CONTEXT_BEFORE>\n" .. table.concat(ctx.before_lines, "\n") .. "\n</CONTEXT_BEFORE>",
   }
 
@@ -156,14 +287,14 @@ local function build_user_prompt(ctx, instruction)
     local indent = (ctx.target_lines[1] or ""):match("^%s*") or ""
     table.insert(
       parts,
-      string.format("<TARGET_CURSOR base_indent=%q>\n(empty line — generate new code here)\n</TARGET_CURSOR>", indent)
+      string.format("<TARGET_CURSOR base_indent=%q>\n(empty line — generate new code here with <<REPLACE>>)\n</TARGET_CURSOR>", indent)
     )
   else
-    table.insert(parts, "<CODE_TO_EDIT>\n" .. table.concat(ctx.target_lines, "\n") .. "\n</CODE_TO_EDIT>")
+    table.insert(parts, "<TARGET_CODE>\n" .. table.concat(ctx.target_lines, "\n") .. "\n</TARGET_CODE>")
   end
 
   table.insert(parts, "<CONTEXT_AFTER>\n" .. table.concat(ctx.after_lines, "\n") .. "\n</CONTEXT_AFTER>")
-  table.insert(parts, "Instruction: " .. instruction)
+  table.insert(parts, "User prompt at cursor: " .. instruction)
   return table.concat(parts, "\n\n")
 end
 
@@ -244,7 +375,7 @@ local function resolve_provider(cb)
   end)
 end
 
-local function capture_target_context(bufnr, start_line, end_line)
+local function capture_target_context(bufnr, start_line, end_line, is_visual)
   local total = vim.api.nvim_buf_line_count(bufnr)
   start_line = math.max(1, math.min(start_line, total))
   end_line = math.max(start_line, math.min(end_line, total))
@@ -262,6 +393,7 @@ local function capture_target_context(bufnr, start_line, end_line)
     bufnr = bufnr,
     start_line = start_line,
     end_line = end_line,
+    is_visual = is_visual == true,
     filetype = vim.bo[bufnr].filetype or "",
     before_lines = before_lines,
     target_lines = target_lines,
@@ -283,8 +415,9 @@ local function execute_stream(ctx, instruction)
   M.clear_highlights(ctx.bufnr)
 
   local bufnr = ctx.bufnr
-  local start0 = ctx.start_line - 1
-  local cur_end0 = ctx.end_line
+  local locked_mode = nil
+  local start0 = nil
+  local cur_end0 = nil
   local first_write = true
   local last_lines = nil
   local accumulated = ""
@@ -292,24 +425,46 @@ local function execute_stream(ctx, instruction)
   local stream_token = {}
   active_stream = { cancel = function() end, token = stream_token }
 
-  local function apply_buffer_update(is_final)
+  local function apply_update(is_final)
     flush_scheduled = false
-    if not vim.api.nvim_buf_is_valid(bufnr) or not vim.bo[bufnr].modifiable then
+    if not vim.api.nvim_buf_is_valid(bufnr) then
       return
     end
-    local cleaned = sanitize_code(accumulated, is_final)
-    if cleaned == nil then
+
+    local mode, payload = classify_stream(accumulated, is_final)
+    if not mode then
       return
     end
-    local new_lines = vim.split(cleaned, "\n", { plain = true })
+    locked_mode = locked_mode or mode
+
+    if locked_mode == "answer" then
+      if payload and payload ~= "" then
+        render_virtual_answer(bufnr, ctx.end_line, payload, is_final)
+      end
+      return
+    end
+
+    if not vim.bo[bufnr].modifiable or payload == nil then
+      return
+    end
+
+    if not start0 then
+      if locked_mode == "insert" and not ctx.is_visual and not ctx.is_empty_line then
+        start0 = ctx.end_line
+        cur_end0 = ctx.end_line
+      else
+        start0 = ctx.start_line - 1
+        cur_end0 = ctx.end_line
+      end
+    end
+
+    local new_lines = vim.split(payload, "\n", { plain = true })
     if last_lines and vim.deep_equal(new_lines, last_lines) then
       return
     end
 
     vim.api.nvim_buf_call(bufnr, function()
       if first_write then
-        -- Seal an explicit undo boundary before the first AI chunk so `u` undoes
-        -- exclusively this generation and never merges with prior user typing.
         vim.bo[bufnr].undolevels = vim.bo[bufnr].undolevels
         first_write = false
       else
@@ -332,7 +487,7 @@ local function execute_stream(ctx, instruction)
     if not provider then
       active_stream = nil
       vim.schedule(function()
-        vim.api.nvim_echo({ { " pi inline-edit: " .. tostring(err or "sin proveedor"), "DiagnosticError" } }, false, {})
+        vim.api.nvim_echo({ { " pi cursor: " .. tostring(err or "sin proveedor"), "DiagnosticError" } }, false, {})
       end)
       return
     end
@@ -354,7 +509,7 @@ local function execute_stream(ctx, instruction)
             flush_scheduled = true
             vim.schedule(function()
               if active_stream and active_stream.token == stream_token then
-                apply_buffer_update(false)
+                apply_update(false)
               end
             end)
           end
@@ -365,9 +520,11 @@ local function execute_stream(ctx, instruction)
           if not active_stream or active_stream.token ~= stream_token then
             return
           end
-          apply_buffer_update(true)
+          apply_update(true)
           active_stream = nil
-          schedule_auto_clear(bufnr)
+          if locked_mode ~= "answer" then
+            schedule_auto_clear(bufnr)
+          end
         end)
       end,
       on_error = function(stream_err)
@@ -377,7 +534,7 @@ local function execute_stream(ctx, instruction)
           end
           active_stream = nil
           M.clear_highlights(bufnr)
-          vim.api.nvim_echo({ { " pi inline-edit: " .. tostring(stream_err), "DiagnosticError" } }, false, {})
+          vim.api.nvim_echo({ { " pi cursor: " .. tostring(stream_err), "DiagnosticError" } }, false, {})
         end)
       end,
     })
@@ -390,40 +547,42 @@ local function execute_stream(ctx, instruction)
   end)
 end
 
---- Submit the currently open Inline Edit prompt programmatically (used by `<CR>` and headless tests).
 function M._submit_active()
   if active_prompt and active_prompt.submit then
     active_prompt.submit()
   end
 end
 
---- Open the compact cursor-relative floating prompt (or run directly if `cmd_opts.args` is given).
---- @param cmd_opts table|nil user-command table `{ args?, range?, line1?, line2? }`
+--- Open the compact "At the Cursor" floating prompt (ask a question OR request code changes).
+--- @param cmd_opts table|nil `{ args?, range?, line1?, line2? }`
 --- @return integer|nil win, integer|nil buf
 function M.prompt(cmd_opts)
   local target_win = vim.api.nvim_get_current_win()
   local target_buf = vim.api.nvim_get_current_buf()
-  if vim.bo[target_buf].buftype ~= "" or not vim.bo[target_buf].modifiable then
+  if vim.bo[target_buf].buftype ~= "" then
     return nil, nil
   end
 
   local start_line, end_line
+  local is_visual = false
   local mode = vim.fn.mode()
   if mode == "v" or mode == "V" or mode == "\22" then
     local v_line = vim.fn.line("v")
     local c_line = vim.fn.line(".")
     start_line = math.min(v_line, c_line)
     end_line = math.max(v_line, c_line)
+    is_visual = true
     vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "nx", false)
   elseif cmd_opts and cmd_opts.range and cmd_opts.range > 0 then
     start_line = cmd_opts.line1
     end_line = cmd_opts.line2
+    is_visual = true
   else
     local cur = vim.api.nvim_win_get_cursor(target_win)[1]
     start_line, end_line = cur, cur
   end
 
-  local ctx = capture_target_context(target_buf, start_line, end_line)
+  local ctx = capture_target_context(target_buf, start_line, end_line, is_visual)
 
   if cmd_opts and cmd_opts.args and vim.trim(cmd_opts.args) ~= "" then
     execute_stream(ctx, vim.trim(cmd_opts.args))
@@ -440,10 +599,13 @@ function M.prompt(cmd_opts)
   vim.bo[pbuf].bufhidden = "wipe"
   vim.bo[pbuf].swapfile = false
 
-  local scope_tag = (start_line ~= end_line) and string.format("L%d-%d", start_line, end_line)
-    or (ctx.is_empty_line and "generar" or string.format("L%d", start_line))
-  local title = " " .. icons.prefix("edit") .. "Inline · " .. scope_tag .. " "
+  local scope_tag = is_visual and string.format("L%d-%d", start_line, end_line)
+    or string.format("L%d", start_line)
+  local title = " " .. icons.prefix("edit") .. "Cursor · " .. scope_tag .. " (preguntar o editar) "
   local width = math.min(cfg.width or 55, math.max(24, vim.o.columns - 4))
+  if cfg.width == 55 or not cfg.width then
+    width = math.min(55, math.max(24, vim.o.columns - 4))
+  end
 
   local pwin = vim.api.nvim_open_win(pbuf, true, {
     relative = "cursor",
@@ -514,8 +676,6 @@ function M.prompt(cmd_opts)
   return pwin, pbuf
 end
 
---- Initialize `:InlineEdit` command and `<C-i>` (`n` and `v`) keymap.
---- @param opts table|nil
 function M.setup(opts)
   local user_opts = opts or (config.current and config.current.inline_edit) or {}
   cfg = vim.tbl_deep_extend("force", vim.deepcopy(defaults), user_opts)
@@ -523,14 +683,14 @@ function M.setup(opts)
     return
   end
 
-  ensure_highlight()
+  ensure_highlights()
 
   vim.api.nvim_create_user_command("InlineEdit", function(cmd)
     M.prompt(cmd)
   end, {
     nargs = "?",
     range = true,
-    desc = "Zero-friction inline AI edit/generate at cursor or visual selection",
+    desc = "At-the-Cursor AI: ask a question (virtual answer below line) or stream unsaved buffer edits (`u` to undo)",
   })
 
   if cfg.keymap and cfg.keymap ~= false and cfg.keymap ~= "" then
@@ -538,7 +698,7 @@ function M.setup(opts)
       M.prompt()
     end, {
       silent = true,
-      desc = "pi-agent: Inline Edit prompt",
+      desc = "pi-agent: Inline Edit / At-the-Cursor prompt",
     })
   end
 end

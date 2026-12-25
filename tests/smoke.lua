@@ -4,7 +4,9 @@
 
 local failures = {}
 local tmp_state = vim.fn.tempname() .. ".json"
+local tmp_chat_sessions = vim.fn.tempname() .. "_sessions.json"
 vim.env.PI_AGENT_STATE_FILE = tmp_state
+vim.env.PI_AGENT_CHAT_SESSIONS_FILE = tmp_chat_sessions
 
 local function check(name, fn)
   local ok, err = pcall(fn)
@@ -52,7 +54,6 @@ check("icons", function()
     "thinking",
     "providers",
     "resume",
-    "continue",
     "status",
     "menu",
   }) do
@@ -70,16 +71,16 @@ check("icons", function()
   require("pi_agent.config").current.ui.icons = true
 end)
 
--- 4. Unified :Pi command with subcommand completion + all 9 legacy :PiAgent* commands exist.
+-- 4. Unified :Pi command with subcommand completion + pruned legacy commands.
 check("commands", function()
   local cmds = vim.api.nvim_get_commands({ builtin = false })
   for _, name in ipairs({
     "Pi",
+    "PiChat",
+    "InlineEdit",
     "PiAgent",
     "PiAgentToggle",
     "PiAgentResume",
-    "PiAgentContinue",
-    "PiAgentAsk",
     "PiAgentModels",
     "PiAgentThinking",
     "PiAgentProviders",
@@ -87,30 +88,34 @@ check("commands", function()
   }) do
     assert(cmds[name], "missing command: " .. name)
   end
+  assert(cmds.PiAgentAsk == nil, "PiAgentAsk should be removed")
+  assert(cmds.PiAgentContinue == nil, "PiAgentContinue should be removed")
 
   local completions = vim.fn.getcompletion("Pi ", "cmdline")
   local set = {}
   for _, c in ipairs(completions) do
     set[c] = true
   end
-  for _, sub in ipairs({ "toggle", "ask", "send", "models", "thinking", "providers", "resume", "continue", "status" }) do
+  for _, sub in ipairs({ "chat", "cursor", "toggle", "send", "models", "thinking", "providers", "resume", "status" }) do
     assert(set[sub], "missing :Pi subcommand completion: " .. sub)
+  end
+  for _, removed in ipairs({ "ask", "continue", "router" }) do
+    assert(not set[removed], ":Pi subcommand '" .. removed .. "' must be removed")
   end
 end)
 
--- 5. Keymaps carry semantic icons, visual maps exist without pi.nvim, and dead pi.nvim maps are omitted.
+-- 5. Keymaps carry semantic icons, pruned maps (aR, aM) are absent, and dead pi.nvim maps are omitted.
 check("keymaps", function()
   local n_maps = {}
   for _, m in ipairs(vim.api.nvim_get_keymap("n")) do
     n_maps[m.lhs] = m.desc or ""
   end
-  for _, lhs in ipairs({ " aa", " at", " am", " ah", " ap", " ar", " aR", " aS", " a " }) do
+  for _, lhs in ipairs({ " aa", " aC", " at", " am", " ah", " ap", " ar", " aS", " a " }) do
     assert(n_maps[lhs], "missing normal keymap: '" .. lhs .. "'")
     assert(n_maps[lhs]:find("pi%-agent:"), "keymap desc missing prefix for '" .. lhs .. "'")
   end
-  -- Without pi.nvim installed in -u NONE, dead pi.nvim-only maps must not clutter keymaps.
-  for _, dead in ipairs({ " ac", " as", " al" }) do
-    assert(n_maps[dead] == nil, "dead pi.nvim keymap should be omitted when pi.nvim is absent: '" .. dead .. "'")
+  for _, dead in ipairs({ " ac", " as", " al", " aR", " aM" }) do
+    assert(n_maps[dead] == nil, "pruned/dead keymap should be omitted: '" .. dead .. "'")
   end
 
   local x_maps = {}
@@ -806,27 +811,28 @@ httpd.serve_forever()
   end
 end)
 
--- 18. Phase 4: Multi-model role routing (FIM/NES fast vs Chat/Agent reasoning),
+-- 18. Phase 4: Unified single-model state (multi-model router removed),
 --     project rules auto-discovery (.nvim-ai.md / .cursorrules / AGENTS.md),
 --     and stdio JSON-RPC MCP client bridging external tools into agent.tools.
 check("phase4_routing_rules_and_mcp_e2e", function()
   local api = require("pi_agent.api")
+  local agents = require("pi_agent.agents")
+  local providers = require("pi_agent.providers")
   local rules = require("pi_agent.context.rules")
   local mcp = require("pi_agent.mcp")
   local tools = require("pi_agent.agent.tools")
   local cfg = require("pi_agent.config").current
 
-  -- 4A. Multi-model role routing
-  cfg.api.providers.fast_fim = { api_type = "openai", base_url = "http://127.0.0.1:9/v1", model = "bolt-fast", api_key = "k1" }
-  cfg.api.providers.deep_agent = { api_type = "openai", base_url = "http://127.0.0.1:9/v1", model = "pro-think", api_key = "k2" }
-  api.set_role_model("fim", "fast_fim", "bolt-fast")
-  api.set_role_model("chat", "deep_agent", "pro-think")
-
-  local fim_p, chat_p
-  api.resolve_role_provider("fim", function(p) fim_p = p end)
-  api.resolve_role_provider("chat", function(p) chat_p = p end)
-  assert(fim_p and fim_p.model == "bolt-fast", "fim role routing mismatch")
-  assert(chat_p and chat_p.model == "pro-think", "chat role routing mismatch")
+  -- 4A. Multi-model router is removed; unified selection drives active HTTP provider
+  assert(api.set_role_model == nil and api.resolve_role_provider == nil, "multi-model router API must be removed")
+  assert(providers.select_role_model == nil, "providers.select_role_model must be removed")
+  cfg.completion.provider = "auto"
+  cfg.api.providers.unified_p = { api_type = "openai", base_url = "http://127.0.0.1:9/v1", model = "default-m", api_key = "k1" }
+  agents.set_provider_model("unified_p", "chosen-m")
+  local resolved_u = nil
+  api.resolve_fim_provider(function(p) resolved_u = p end)
+  assert(resolved_u and resolved_u.name == "unified_p" and resolved_u.model == "chosen-m", "unified model selection failed")
+  agents.set_provider_model(nil, nil)
 
   -- 4B. Project rules auto-discovery (.nvim-ai.md / AGENTS.md in .git root)
   local proj_dir = vim.fn.tempname()
@@ -895,6 +901,152 @@ for raw in sys.stdin:
   mcp.stop_all()
 end)
 
+-- 19. T5: Unified "At the Cursor" (virtual answer below line without modifying buffer +
+--     unsaved buffer code insertion reversible with single `u`), plus `pi-(<modelo>)`
+--     side chat with `/model`, `/thinking` (`/thiking`), `/session` and `/` popup autocomplete.
+check("t5_at_cursor_and_pi_model_chat_e2e", function()
+  local inline_edit = require("pi_agent.inline_edit")
+  local chat = require("pi_agent.chat")
+  local agents = require("pi_agent.agents")
+  local cfg = require("pi_agent.config").current
+
+  local py_server = [[
+import http.server, socketserver, json
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args): pass
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        body = self.rfile.read(length).decode("utf-8", "replace")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        if "PREGUNTA_CURSOR" in body:
+            chunks = ["<<ANSWER>>\\n", "Multiplica x por 2\\ny guarda el resultado."]
+        else:
+            chunks = ["<<INSERT>>\\n", "print(y)"]
+        for c in chunks:
+            pkt = 'data: {"choices":[{"delta":{"content":"' + c + '"}}]}\n\n'
+            self.wfile.write(pkt.encode())
+            self.wfile.flush()
+        self.wfile.write(b"data: [DONE]\n\n")
+        self.wfile.flush()
+
+httpd = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+httpd.daemon_threads = True
+print("PORT=" + str(httpd.server_address[1]), flush=True)
+httpd.serve_forever()
+]]
+
+  local port = nil
+  local srv = vim.system({ "python3", "-u", "-c", py_server }, {
+    text = true,
+    stdout = function(_, data)
+      if data and not port then
+        local p = data:match("PORT=(%d+)")
+        if p then port = tonumber(p) end
+      end
+    end,
+  })
+  assert(vim.wait(3000, function() return port ~= nil end, 20), "T5 mock server failed to bind")
+
+  local ok_run, run_err = pcall(function()
+    cfg.completion.provider = "t5_mock"
+    cfg.api.providers.t5_mock = {
+      api_type = "openai",
+      endpoint = string.format("http://127.0.0.1:%d/v1/chat/completions", port),
+      model = "mock-cursor",
+      api_key = "test-key",
+    }
+
+    -- A. At-the-Cursor QUESTION: renders virt_lines below cursor line WITHOUT modifying buffer!
+    local buf = vim.api.nvim_create_buf(true, false)
+    local tmp_path = vim.fn.tempname() .. "_cursor.lua"
+    local orig = { "local x = 10", "local y = x * 2", "return y" }
+    vim.fn.writefile(orig, tmp_path)
+    vim.cmd("edit " .. vim.fn.fnameescape(tmp_path))
+    buf = vim.api.nvim_get_current_buf()
+    vim.bo[buf].filetype = "lua"
+    vim.api.nvim_win_set_cursor(0, { 2, 0 })
+
+    inline_edit.prompt({ args = "PREGUNTA_CURSOR: ¿qué hace esta línea?" })
+    local ans_done = vim.wait(3000, function()
+      return not inline_edit.is_streaming() and inline_edit.has_virtual_answer(buf)
+    end, 20)
+    assert(ans_done, "At-the-Cursor virtual answer did not render")
+    assert(vim.bo[buf].modified == false, "asking a question at cursor MUST NOT mark buffer modified")
+    assert(vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), orig), "asking a question MUST NOT change buffer lines")
+
+    local ans_marks = vim.api.nvim_buf_get_extmarks(buf, inline_edit.namespace(), 0, -1, { details = true })
+    assert(#ans_marks == 1 and ans_marks[1][2] == 1 and ans_marks[1][4].virt_lines ~= nil, "expected virt_lines below line 2")
+    inline_edit.clear_highlights(buf)
+    assert(not inline_edit.has_virtual_answer(buf), "clear_highlights must dismiss virtual answer")
+
+    -- B. At-the-Cursor CODE INSERTION: writes new code into buffer unsaved, reversible with 1 `u`!
+    vim.api.nvim_win_set_cursor(0, { 2, 0 })
+    inline_edit.prompt({ args = "Agregá un print de y debajo" })
+    local ins_done = vim.wait(3000, function()
+      return not inline_edit.is_streaming() and vim.api.nvim_buf_line_count(buf) == 4
+    end, 20)
+    assert(ins_done, "At-the-Cursor <<INSERT>> did not insert line into buffer")
+    assert(vim.bo[buf].modified == true, "suggested changes must stay unsaved in buffer for review")
+    assert(vim.deep_equal(vim.fn.readfile(tmp_path), orig), "disk file must remain untouched (unsaved)")
+    local after_ins = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+    assert(after_ins[2] == "local y = x * 2" and after_ins[3] == "print(y)", "expected print(y) inserted below line 2 without overwriting line 2")
+
+    vim.cmd("silent undo")
+    assert(vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), orig), "single `u` must revert At-the-Cursor insertion")
+
+    -- C. Side Chat `pi-(<modelo>)` + `/` autocomplete + `/thinking` (`/thiking`), `/model`, `/session`
+    agents.set_provider_model("google", "gemini-2.5-flash")
+    chat.reset()
+    chat.open({ focus = false })
+    assert(chat.title() == "pi-(gemini-2.5-flash)", "expected chat title 'pi-(gemini-2.5-flash)', got " .. tostring(chat.title()))
+    assert(table.concat(chat.transcript_lines(), "\n"):find("pi-(gemini-2.5-flash)", 1, true), "transcript header must show pi-(modelo)")
+
+    -- Slash autocomplete matching (including `/thiking` typo alias) and floating popup
+    local all_slash = chat.slash_matches("/")
+    assert(#all_slash >= 3, "expected at least /model, /thinking, /session in '/' autocomplete")
+    local thik_match = chat.slash_matches("/thik")
+    assert(#thik_match == 1 and thik_match[1].cmd == "/thinking", "'/thik' must autocomplete to /thinking")
+
+    local ibuf = chat.input_buf()
+    vim.api.nvim_set_current_win(chat.input_win())
+    vim.api.nvim_buf_set_lines(ibuf, 0, -1, false, { "/" })
+    vim.api.nvim_win_set_cursor(chat.input_win(), { 1, 1 })
+    chat.update_slash_popup()
+    assert(chat.is_slash_popup_open() == true, "typing '/' in chat composer must open floating autocomplete menu")
+    chat.close_slash_popup()
+    assert(chat.is_slash_popup_open() == false, "close_slash_popup failed")
+
+    -- Execute `/thiking high` & `/model nvidia/kimi-k3.1-pro`
+    chat.send("/thiking high")
+    assert(agents.selection().thinking == "high", "'/thiking high' must update active thinking level")
+
+    chat.send("/model nvidia/kimi-k3.1-pro")
+    assert(agents.selection().provider == "nvidia" and agents.selection().model == "kimi-k3.1-pro", "'/model' must update active model")
+    assert(chat.title() == "pi-(kimi-k3.1-pro)", "chat title must dynamically update to 'pi-(kimi-k3.1-pro)'")
+
+    -- `/session` save & switch round-trip
+    local first_sid = chat.save_current_session("Sesión prueba")
+    assert(type(first_sid) == "string" and first_sid ~= "", "save_current_session must return session id")
+    chat.send("/session new")
+    assert(chat.current_session_id() ~= first_sid, "'/session new' must start a fresh session")
+    assert(chat.load_session(first_sid) == true, "load_session must restore saved session")
+    assert(chat.current_session_id() == first_sid, "restored session id mismatch")
+
+    chat.close()
+    vim.api.nvim_buf_delete(buf, { force = true })
+    vim.fn.delete(tmp_path)
+  end)
+
+  pcall(function() srv:kill(9) end)
+  if not ok_run then
+    error(run_err)
+  end
+end)
+
+vim.fn.delete(tmp_chat_sessions)
 vim.fn.delete(tmp_state)
 if #failures > 0 then
   io.stderr:write("SMOKE FAIL\n  - " .. table.concat(failures, "\n  - ") .. "\n")

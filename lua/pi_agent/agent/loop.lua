@@ -1,6 +1,7 @@
 -- Multi-turn Autonomous Agent Loop with native SSE tool-calling (OpenAI & Gemini)
 -- plus fallback `<<<<<<< SEARCH / ======= / >>>>>>> REPLACE` block application.
 local config = require("pi_agent.config")
+local agents = require("pi_agent.agents")
 local api = require("pi_agent.api")
 local sse = require("pi_agent.api.sse")
 local tools = require("pi_agent.agent.tools")
@@ -16,8 +17,20 @@ local BASE_SYSTEM_PROMPT = table.concat({
   "- Keep explanations concise, direct, and in the user's language.",
 }, "\n")
 
+local thinking_budgets = {
+  minimal = 256,
+  low = 512,
+  medium = 1024,
+  high = 2048,
+  xhigh = 4096,
+}
+
 local function build_system_prompt(opts)
   local parts = { BASE_SYSTEM_PROMPT }
+  local sel = agents.selection()
+  if sel.thinking and sel.thinking ~= "" and sel.thinking ~= "off" then
+    table.insert(parts, "Reasoning depth requested by user: " .. sel.thinking)
+  end
   local ok_rules, rules = pcall(require, "pi_agent.context.rules")
   if ok_rules and rules and rules.load then
     local project_rules = rules.load(opts and opts.source_buf)
@@ -148,11 +161,7 @@ local function apply_inline_search_replace_blocks(text, source_buf)
 end
 
 local function resolve_agent_provider(cb)
-  if api.resolve_role_provider then
-    api.resolve_role_provider("chat", cb)
-  else
-    api.resolve_fim_provider(cb)
-  end
+  api.resolve_fim_provider(cb)
 end
 
 --- Run the multi-turn agent conversation loop.

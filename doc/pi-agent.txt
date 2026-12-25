@@ -35,25 +35,28 @@ COMMANDS                                        *pi-agent-commands*
                                                 *:Pi*
 :Pi [subcommand]    Unified command with Tab completion. With no arguments,
                     opens the quick Action Palette. Subcommands:
-                    `toggle`, `complete`, `open`, `ask`, `send`, `models`,
-                    `thinking`, `providers`, `resume`, `continue`, `status`,
-                    `reset`. Supports visual ranges: `:'<,'>Pi send [prompt]`.
+                    `chat`, `cursor`, `toggle`, `complete`, `nes`, `mcp`,
+                    `open`, `send`, `models`, `thinking`, `providers`,
+                    `resume`, `status`, `reset`.
 
                                                 *:PiCompleteToggle*
 :PiCompleteToggle   Toggle Copilot-style inline FIM ghost-text completion.
 
                                                 *:InlineEdit*
 :[range]InlineEdit [prompt]
-                    Open a 1-line cursor float (or run `[prompt]` directly)
-                    and stream the resulting code directly into the buffer.
-                    Supports single-step native `u` undo. Default keymap:
-                    `<C-i>` in Normal and Visual modes (`inline_edit.keymap`).
+                    "At the Cursor" AI invocation (`<leader>aa` or `<C-i>`).
+                    Questions display virtual answer lines directly below the
+                    cursor line without modifying the file (`q` / `<Esc>` to
+                    close). Code additions/edits stream directly into the
+                    buffer unsaved so you can review or revert with `u`.
 
                                                 *:PiChat*
 :[range]PiChat [close|reset|stop|prompt]
-                    Toggle the side-by-side Copilot Chat split panel alongside
-                    your code buffer (`<leader>aC`). Supports `@buffer`,
-                    `@selection`, `@diagnostics`, `@diff`, and `@file:path`.
+                    Toggle the side-by-side `pi-(<modelo>)` chat panel beside
+                    your code buffer (`<leader>aC`). Type `/` in the input box
+                    for live floating autocomplete (`/model`, `/thinking`,
+                    `/session`, `/clear`) or `@` (`@buffer`, `@selection`,
+                    `@diagnostics`, `@diff`, `@file:path`).
 
                                                 *:AgentAccept* *:AgentReject*
 :AgentAccept[!] [all]
@@ -62,9 +65,9 @@ COMMANDS                                        *pi-agent-commands*
                     current code buffer (`ga` / `gr` buffer-local shortcuts).
 
 Legacy commands remain supported:
-  |:PiAgent|, |:PiAgentToggle|, |:PiAgentAsk|, |:PiAgentModels|,
+  |:PiAgent|, |:PiAgentToggle|, |:PiAgentModels|,
   |:PiAgentThinking|, |:PiAgentProviders|, |:PiAgentResume|,
-  |:PiAgentContinue|, |:PiAgentStatus|.
+  |:PiAgentStatus|.
 
 Run `:checkhealth pi_agent` for full environment and backend diagnostics.
 
@@ -73,9 +76,10 @@ MAPPINGS                                        *pi-agent-mappings*
 Default prefix `<leader>a` (`keys.prefix`; per-key overrides in `keys.mappings`):
 
   {prefix}<Space>  (n)   Quick Action Palette
+  {prefix}C        (n/x) Toggle side-by-side `pi-(<modelo>)` chat
   {prefix}t        (n/t) Toggle persistent agent TUI
   {prefix}i        (n)   Toggle inline FIM ghost-text completion
-  {prefix}a        (n)   Ask about current buffer
+  {prefix}a        (n/x) At the Cursor: virtual answer or unsaved edit (`u`)
 
 Insert-mode FIM mappings (`completion.keymap`):
   <Tab>            (i)   Accept full ghost suggestion (yields to cmp/blink/PUM)
@@ -89,7 +93,6 @@ Insert-mode FIM mappings (`completion.keymap`):
   {prefix}h        (n)   Change thinking level
   {prefix}p        (n)   Providers, OAuth/API key, Ollama/LM Studio presets
   {prefix}r        (n)   Resume session
-  {prefix}R        (n)   Continue last session
   {prefix}S        (n)   Floating status card
   {prefix}c/s/l    (n)   Cancel / toggle session / log (only with pi.nvim)
 

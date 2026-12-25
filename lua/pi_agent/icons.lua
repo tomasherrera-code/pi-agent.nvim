@@ -12,7 +12,6 @@ local palette = {
   selection = "󰒅",
   send = "󰁔",
   resume = "󰦛",
-  continue = "󰐊",
   reset = "󰑓",
   model = "󰘦",
   thinking = "󰧑",

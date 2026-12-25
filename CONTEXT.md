@@ -12,15 +12,17 @@ with pi/gentle-shell inside Neovim: persistent floating TUI sessions, native
 buffer & visual-selection context, cached model/thinking/provider pickers with
 matched semantic icons — adapting to whatever agent backends are installed.
 
-## Current state (2026-12-24)
+## Current state (2026-12-25)
 
-Working v0.4 (All 4 Phases complete + isolated Inline Edit + Side-by-Side Copilot Chat on `feat/copilot-ai-suite`):
+Working v0.5 (All 4 Phases + Unified "At the Cursor" + `pi-(<modelo>)` Side Chat on `feat/copilot-ai-suite`):
 1. **Phase 1 — Inline FIM Ghost-Text Completion** (`completion/init.lua`, `ui/ghost.lua`, `context/fim.lua`, `api/sse.lua`)
-2. **Isolated Zero-Friction Inline Edit** (`inline_edit.lua` — `<C-i>` / `:InlineEdit`, 55x1 cursor float, live buffer streaming, atomic `undojoin`, auto-fading `line_hl_group`)
+2. **Unified "At the Cursor" AI (`inline_edit.lua` — `<leader>aa`, `<C-i>`, `:InlineEdit`, `:Pi cursor`)**:
+   - Questions (`<<ANSWER>>`) render streamed virtual lines below the cursor line **without modifying the file** (`q` / `<Esc>` dismisses).
+   - Code additions (`<<INSERT>>`) and edits (`<<REPLACE>>`) stream directly into the buffer **unsaved** with single-step native `u` undo (`undolevels` + `undojoin`) and temporary `line_hl_group`.
 3. **Phase 2 — Next Edit Suggestions (NES)** (`nes/init.lua` — `TextChanged`/`BufWritePost` edit deltas, margin sign + EOL preview, `<M-n>` jump-and-apply)
-4. **Phase 3 — Side-by-Side Copilot Chat & Autonomous Agent Loop** (`chat/init.lua` + `agent/{loop,tools,diff,mentions}.lua` — right-side split beside open code buffer, `@buffer`/`@selection`/`@diagnostics`/`@diff`/`@file:` mentions, `read_file`/`grep_search`/`edit_file`/`run_command` with destructive confirmation, live green/red buffer hunk diffs + `:AgentAccept`/`:AgentReject`)
-5. **Phase 4 — Multi-Model Role Routing, Project Rules & `stdio` MCP Client** (`api/init.lua` `resolve_role_provider`, `providers.select_role_model`, `context/rules.lua`, `mcp/init.lua` JSON-RPC 2.0 `stdio` tool bridge).
-All 18 deterministic headless integration tests in `tests/smoke.lua` pass (`SMOKE OK`).
+4. **Phase 3 — `pi-(<modelo>)` Side Chat & Autonomous Agent Loop** (`chat/init.lua` + `agent/{loop,tools,diff,mentions}.lua` — dynamic `pi-(<modelo>)` title, `/model`, `/thinking` (`/thiking`), `/session` persisted chat sessions, automatic floating `/` and `@` autocomplete popup, live green/red buffer hunk diffs + `:AgentAccept`/`:AgentReject`)
+5. **Phase 4 — Unified Single-Model State, Project Rules & `stdio` MCP Client** (`api/init.lua`, `context/rules.lua`, `mcp/init.lua`; redundant multi-model router, `ask_buffer`, and `continue_last_session` pruned per live user testing).
+All 19 deterministic headless integration tests in `tests/smoke.lua` pass (`SMOKE OK`).
 
 ## Architecture
 
@@ -120,6 +122,29 @@ odd/tasks/copilot-ai-suite.md -- 4-phase ODD roadmap (T1 done, T2 blocked awaiti
 
 ## Changelog
 
+- **2026-12-25 — Unified "At the Cursor" AI, `pi-(<modelo>)` Chat & UX Pruning (v0.5).**
+  Applied user feedback from live Neovim testing plus the "At the Cursor" workflow:
+  - **Unified "At the Cursor" (`lua/pi_agent/inline_edit.lua`, `<leader>aa`, `<C-i>`, `:InlineEdit`, `:Pi cursor`)**:
+    Invokes AI at the cursor line or visual selection for both questions and code
+    changes. Questions (`<<ANSWER>>`) render streamed `virt_lines` directly below
+    the cursor line without modifying the file (`vim.bo.modified` stays false;
+    `q`/`<Esc>` dismisses). Code additions (`<<INSERT>>` below non-empty Normal
+    lines) and replacements (`<<REPLACE>>`) stream directly into the buffer
+    unsaved, reversible in one atomic `u` undo step.
+  - **Pruned redundant options (`commands.lua`, `keys.lua`, `config.lua`, `api/init.lua`, `providers.lua`, `icons.lua`)**:
+    Removed `"Preguntar (archivo)"` (`ask_buffer`, `:Pi ask`, `:PiAgentAsk`),
+    Multi-Model Router (`config.models`, `:Pi router`, `<leader>aM`,
+    `select_role_model`, `set_role_model`, `resolve_role_provider`), and
+    `"Continuar última sesión"` (`continue_last_session`, `:Pi continue`,
+    `:PiAgentContinue`, `<leader>aR`). Unified active model/thinking state across
+    chat, cursor, FIM, NES, and TUI.
+  - **`pi-(<modelo>)` Side Chat & `/` Autocomplete (`lua/pi_agent/chat/init.lua`)**:
+    Renamed side chat dynamically to `pi-(<modelo>)` (updates header & winbar live
+    on model switch); added `/model`, `/thinking` (plus `/thiking` typo alias),
+    `/session` (persisted chat threads in `chat_sessions.json` with new/resume
+    picker), and `/clear`, driven by an automatic floating `/` (and `@`)
+    autocomplete popup above the composer input.
+  - Expanded `tests/smoke.lua` to 19/19 passing checks (`SMOKE OK`).
 - **2026-12-24 — Phases 2, 3, and 4 + Side-by-Side Copilot Chat Mode (v0.4).**
   Completed the full 4-phase Copilot-grade AI architecture plus side-by-side
   Copilot Chat panel on branch `feat/copilot-ai-suite`:

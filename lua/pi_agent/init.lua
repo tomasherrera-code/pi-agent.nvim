@@ -48,8 +48,8 @@ function M.toggle()
   require("pi_agent.commands").toggle_tui()
 end
 
-function M.ask(prompt)
-  require("pi_agent.commands").ask_buffer(prompt)
+function M.at_cursor(prompt)
+  require("pi_agent.commands").at_cursor(prompt)
 end
 
 function M.status()

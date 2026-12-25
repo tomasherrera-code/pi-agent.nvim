@@ -1,4 +1,4 @@
--- User commands, quick action palette, buffer/selection workflows, and status card.
+-- User commands, quick Action Palette, At-the-Cursor / selection workflows, and status card.
 local config = require("pi_agent.config")
 local agents = require("pi_agent.agents")
 local terminal = require("pi_agent.terminal")
@@ -6,6 +6,7 @@ local input = require("pi_agent.ui.input")
 local providers = require("pi_agent.providers")
 local context = require("pi_agent.context")
 local completion = require("pi_agent.completion")
+local inline_edit = require("pi_agent.inline_edit")
 local nes = require("pi_agent.nes")
 local chat = require("pi_agent.chat")
 local mcp = require("pi_agent.mcp")
@@ -35,50 +36,13 @@ local function run_inline(bufnr, prompt, build_context)
   })
 end
 
---- Ask the agent about the current buffer (inline via pi.nvim when installed, else live TUI).
+--- Invoke unified "At the Cursor" prompt (virtual answer below line OR unsaved buffer edit with `u`).
 --- @param prompt string|nil
-function M.ask_buffer(prompt)
-  local bufnr = vim.api.nvim_get_current_buf()
-  local name = vim.api.nvim_buf_get_name(bufnr)
-  if name == "" then
-    local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
-    if vim.trim(table.concat(lines, "\n")) == "" then
-      ui.notify("El buffer actual está vacío", vim.log.levels.WARN, "ask")
-      return
-    end
-  end
-
-  local filename = context.filename(bufnr)
-
-  local function launch(text)
-    if agents.has_pi_nvim() and name ~= "" then
-      local pi_ctx = require("pi.context")
-      local ok, pi_config = pcall(require, "pi.config")
-      local cfg = ok and pi_config.get() or nil
-      run_inline(bufnr, text, function()
-        return pi_ctx.get_buffer_context(bufnr, cfg)
-      end)
-      return
-    end
-
-    local formatted, rel = context.format_buffer_prompt(bufnr, text)
-    local extra = rel and { "--", "@" .. rel, text } or { "--", formatted }
-    terminal.send_or_open(formatted, agents.cmd(extra), "pi · " .. filename)
-  end
-
-  if prompt and vim.trim(prompt) ~= "" then
-    launch(vim.trim(prompt))
-    return
-  end
-
-  input.prompt({
-    icon = "ask",
-    title = "Preguntar · " .. filename,
-  }, launch)
+function M.at_cursor(prompt)
+  inline_edit.prompt(prompt and prompt ~= "" and { args = prompt } or nil)
 end
 
 --- Send visual selection + prompt to inline (when pi.nvim installed) or directly to the TUI.
---- Works natively without pablopunk/pi.nvim.
 --- @param target "auto"|"inline"|"tui"|nil
 --- @param prompt_arg string|nil
 function M.send_selection(target, prompt_arg)
@@ -148,10 +112,6 @@ function M.resume_session()
   terminal.open(agents.cmd({ "--resume" }), "pi · sesiones", false, { replace = true })
 end
 
-function M.continue_last_session()
-  terminal.open(agents.cmd({ "--continue" }), "pi · continuar", false, { replace = true })
-end
-
 function M.cancel()
   if agents.has_pi_nvim() then
     require("pi").cancel()
@@ -184,7 +144,7 @@ function M.status()
   local running = terminal.is_running()
   local model_label = (sel.model and sel.model ~= "")
       and ((sel.provider and sel.provider ~= "" and (sel.provider .. " / ") or "") .. sel.model)
-    or "default del backend"
+    or chat.active_model_short()
   local think_lvl = (sel.thinking and sel.thinking ~= "") and sel.thinking or "off"
 
   local backends_str = #detected > 0
@@ -204,16 +164,14 @@ function M.status()
   ui.card({
     {
       icon = "agent",
-      label = "Backend activo",
-      value = active and (active.name .. "  (" .. vim.fn.fnamemodify(active.path, ":~") .. ")") or "no detectado",
-      value_hl = active and "PiAgentActive" or "DiagnosticWarn",
+      label = "Chat lateral",
+      value = chat.title() .. (chat.is_open() and " (abierto)" or ""),
+      value_hl = chat.is_open() and "PiAgentActive" or "NormalFloat",
     },
     {
       icon = "completion",
       label = "Autocompletado inline",
-      value = (config.current.completion.enabled and (icons.prefix("active") .. "activo") or (icons.prefix("inactive") .. "pausado"))
-        .. " · "
-        .. tostring(config.current.completion.provider or "auto"),
+      value = (config.current.completion.enabled and (icons.prefix("active") .. "activo") or (icons.prefix("inactive") .. "pausado")),
       value_hl = config.current.completion.enabled and "PiAgentActive" or "PiAgentMuted",
     },
     {
@@ -226,7 +184,7 @@ function M.status()
     },
     {
       icon = "model",
-      label = "Modelo",
+      label = "Modelo activo",
       value = model_label,
     },
     {
@@ -247,7 +205,7 @@ function M.status()
       value_hl = "PiAgentMuted",
     },
   }, {
-    title = "Estado · pi-agent",
+    title = "Estado · " .. chat.title(),
     icon = "status",
   })
 end
@@ -255,30 +213,33 @@ end
 --- Quick Action Palette (:Pi with no arguments or <leader>a<Space>).
 function M.menu()
   local sel = agents.selection()
-  local model_short = (sel.model and sel.model ~= "") and sel.model or "default"
+  local model_short = chat.active_model_short()
   local think_lvl = (sel.thinking and sel.thinking ~= "") and sel.thinking or "off"
+  local chat_name = chat.title()
 
   local items = {
     {
-      label = chat.is_open() and "Cerrar Copilot Chat lateral" or "Abrir Copilot Chat al lado del código",
+      label = (chat.is_open() and "Cerrar " or "Abrir ") .. chat_name .. " lateral",
       icon = "ask",
       hint = key_hint("chat") or ":Pi chat",
       hint_hl = "PiAgentKey",
       run = chat.toggle,
     },
     {
-      label = terminal.is_visible() and "Ocultar terminal" or (terminal.is_running() and "Mostrar terminal" or "Abrir terminal"),
+      label = "Agente en el cursor (preguntar o editar)",
+      icon = "edit",
+      hint = (key_hint("cursor") or "<C-i>"),
+      hint_hl = "PiAgentKey",
+      run = function()
+        inline_edit.prompt()
+      end,
+    },
+    {
+      label = terminal.is_visible() and "Ocultar terminal TUI" or (terminal.is_running() and "Mostrar terminal TUI" or "Abrir terminal TUI"),
       icon = "agent",
       hint = key_hint("toggle"),
       hint_hl = "PiAgentKey",
       run = M.toggle_tui,
-    },
-    {
-      label = "Preguntar sobre este archivo",
-      icon = "ask",
-      hint = key_hint("ask"),
-      hint_hl = "PiAgentKey",
-      run = function() M.ask_buffer() end,
     },
     {
       label = config.current.completion.enabled and "Pausar autocompletado inline" or "Activar autocompletado inline",
@@ -288,37 +249,27 @@ function M.menu()
       run = completion.toggle,
     },
     {
-      label = "Cambiar modelo (TUI)",
+      label = "Cambiar modelo",
       icon = "model",
       hint = model_short .. (key_hint("models") and ("  " .. key_hint("models")) or ""),
-      run = function() providers.select_model() end,
-    },
-    {
-      label = "Enrutamiento Multi-Modelo (FIM / NES / Chat)",
-      icon = "model",
-      hint = key_hint("router") or ":Pi router",
-      hint_hl = "PiAgentKey",
-      run = providers.select_role_model,
+      run = function()
+        providers.select_model()
+      end,
     },
     {
       label = "Nivel de thinking",
       icon_raw = icons.thinking_level(think_lvl),
       hint = think_lvl .. (key_hint("thinking") and ("  " .. key_hint("thinking")) or ""),
-      run = providers.select_thinking,
+      run = function()
+        providers.select_thinking()
+      end,
     },
     {
-      label = "Reanudar sesión anterior",
+      label = "Reanudar sesión",
       icon = "resume",
       hint = key_hint("resume"),
       hint_hl = "PiAgentKey",
       run = M.resume_session,
-    },
-    {
-      label = "Continuar última sesión",
-      icon = "continue",
-      hint = key_hint("continue"),
-      hint_hl = "PiAgentKey",
-      run = M.continue_last_session,
     },
     {
       label = "Proveedores y modelos locales",
@@ -346,7 +297,7 @@ function M.menu()
   end
 
   ui.select(items, {
-    title = "pi-agent",
+    title = chat_name,
     icon = "agent",
   }, function(choice)
     if choice and choice.run then
@@ -358,29 +309,38 @@ end
 local subcommands = {
   "menu",
   "chat",
+  "cursor",
   "toggle",
   "complete",
   "nes",
-  "router",
   "mcp",
   "open",
-  "ask",
   "send",
   "models",
   "thinking",
   "providers",
   "resume",
-  "continue",
   "status",
   "reset",
 }
 
 local function dispatch_pi(cmd)
   local raw = vim.trim(cmd.args or "")
-  if cmd.range and cmd.range > 0 and (raw == "" or raw:match("^send%f[%A]")) then
-    local rest = vim.trim(raw:gsub("^send%s*", ""))
-    M.send_selection("auto", rest ~= "" and rest or nil)
-    return
+  if cmd.range and cmd.range > 0 then
+    if raw == "" or raw:match("^cursor%f[%A]") then
+      local rest = vim.trim(raw:gsub("^cursor%s*", ""))
+      inline_edit.prompt({
+        args = rest ~= "" and rest or nil,
+        range = cmd.range,
+        line1 = cmd.line1,
+        line2 = cmd.line2,
+      })
+      return
+    elseif raw:match("^send%f[%A]") then
+      local rest = vim.trim(raw:gsub("^send%s*", ""))
+      M.send_selection("auto", rest ~= "" and rest or nil)
+      return
+    end
   end
 
   if raw == "" or raw == "menu" then
@@ -408,6 +368,8 @@ local function dispatch_pi(cmd)
     else
       chat.toggle()
     end
+  elseif sub == "cursor" or sub == "write" or sub == "edit" then
+    inline_edit.prompt(rest ~= "" and { args = rest } or nil)
   elseif sub == "complete" or sub == "fim" then
     if rest == "on" then
       completion.enable()
@@ -431,19 +393,16 @@ local function dispatch_pi(cmd)
   elseif sub == "open" then
     local extra = rest ~= "" and vim.split(rest, " ", { trimempty = true }) or nil
     M.open_tui(extra)
-  elseif sub == "ask" then
-    M.ask_buffer(rest ~= "" and rest or nil)
   elseif sub == "send" then
     M.send_selection("auto", rest ~= "" and rest or nil)
   elseif sub == "models" or sub == "model" then
     providers.select_model(rest == "refresh")
-  elseif sub == "router" then
-    providers.select_role_model()
   elseif sub == "mcp" then
     mcp.show_status()
   elseif sub == "thinking" then
     if rest ~= "" then
       agents.set_thinking(rest)
+      chat.refresh_header()
       ui.echo(nil, icons.thinking_prefix(rest) .. "Thinking: " .. rest)
     else
       providers.select_thinking()
@@ -452,14 +411,11 @@ local function dispatch_pi(cmd)
     providers.manage()
   elseif sub == "resume" then
     M.resume_session()
-  elseif sub == "continue" then
-    M.continue_last_session()
   elseif sub == "status" then
     M.status()
   elseif sub == "reset" then
     M.reset_tui()
   else
-    -- Forward unrecognized args directly to the agent TUI.
     M.open_tui(vim.split(raw, " ", { trimempty = true }))
   end
 end
@@ -468,7 +424,7 @@ function M.setup()
   vim.api.nvim_create_user_command("Pi", dispatch_pi, {
     nargs = "*",
     range = true,
-    desc = "pi-agent unified command (:Pi [toggle|ask|send|models|thinking|providers|resume|continue|status|reset])",
+    desc = "pi-agent unified command (:Pi [chat|cursor|toggle|complete|nes|models|thinking|providers|resume|status|mcp])",
     complete = function(arg_lead, cmd_line)
       local parts = vim.split(cmd_line, "%s+", { trimempty = true })
       local typing_sub = (#parts == 1 and cmd_line:match("%s$")) or (#parts == 2 and not cmd_line:match("%s$"))
@@ -490,7 +446,6 @@ function M.setup()
     end,
   })
 
-  -- Backward-compatible :PiAgent* commands.
   vim.api.nvim_create_user_command("PiAgent", function(cmd)
     local extra = (cmd.args and cmd.args ~= "") and vim.split(cmd.args, " ", { trimempty = true }) or {}
     M.open_tui(extra)
@@ -503,14 +458,6 @@ function M.setup()
   vim.api.nvim_create_user_command("PiAgentResume", function()
     M.resume_session()
   end, { desc = "Resume a pi-agent session" })
-
-  vim.api.nvim_create_user_command("PiAgentContinue", function()
-    M.continue_last_session()
-  end, { desc = "Continue the last pi-agent session" })
-
-  vim.api.nvim_create_user_command("PiAgentAsk", function(cmd)
-    M.ask_buffer(cmd.args)
-  end, { nargs = "?", desc = "Ask the agent about the current buffer" })
 
   vim.api.nvim_create_user_command("PiAgentModels", function()
     providers.select_model()
