@@ -102,6 +102,17 @@ M.defaults = {
       prioritize_ghost = false,
     },
   },
+  -- Phase 2: Next Edit Suggestions (NES).
+  nes = {
+    enabled = true,
+    auto_trigger = true,
+    debounce_ms = 550,
+    window_lines = 90,
+    keymap = {
+      jump_apply = "<M-n>",
+      dismiss = "<M-e>",
+    },
+  },
   -- Optional pablopunk/pi.nvim integration.
   pi_nvim = {
     enabled = true,

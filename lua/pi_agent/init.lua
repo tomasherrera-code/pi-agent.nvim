@@ -14,6 +14,7 @@ function M.setup(opts)
 
   require("pi_agent.theme").setup()
   require("pi_agent.completion").setup()
+  require("pi_agent.nes").setup()
   require("pi_agent.inline_edit").setup(config.current.inline_edit)
   require("pi_agent.commands").setup()
   require("pi_agent.keys").setup()

@@ -546,6 +546,112 @@ httpd.serve_forever()
   end
 end)
 
+-- 16. Phase 2: Next Edit Suggestions (NES) — edit tracking, margin sign + virtual preview
+--     on target line, <M-n> jump-and-apply, and atomic undo.
+check("phase2_nes_e2e", function()
+  local nes = require("pi_agent.nes")
+  local cfg = require("pi_agent.config").current
+
+  local has_mn = false
+  for _, m in ipairs(vim.api.nvim_get_keymap("n")) do
+    if m.lhs == "<M-n>" and m.desc and m.desc:find("Next Edit", 1, true) then
+      has_mn = true
+    end
+  end
+  assert(has_mn, "missing <M-n> Next Edit Suggestion keymap")
+
+  local py_server = [[
+import http.server, socketserver
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args): pass
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        _ = self.rfile.read(length)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        payload = '{"line":6,"end_line":6,"replacement":"local msg = M.greet(\\"Ana\\", \\"Hola \\")","reason":"update call site"}'
+        esc = payload.replace('\\', '\\\\').replace('"', '\\"')
+        self.wfile.write(('data: {"choices":[{"delta":{"content":"' + esc + '"}}]}\n\n').encode())
+        self.wfile.write(b'data: [DONE]\n\n')
+        self.wfile.flush()
+
+httpd = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+httpd.daemon_threads = True
+print("PORT=" + str(httpd.server_address[1]), flush=True)
+httpd.serve_forever()
+]]
+
+  local port = nil
+  local srv = vim.system({ "python3", "-u", "-c", py_server }, {
+    text = true,
+    stdout = function(_, data)
+      if data and not port then
+        local p = data:match("PORT=(%d+)")
+        if p then port = tonumber(p) end
+      end
+    end,
+  })
+  assert(vim.wait(3000, function() return port ~= nil end, 20), "NES mock server failed to bind")
+
+  local ok_run, run_err = pcall(function()
+    cfg.nes.enabled = true
+    cfg.completion.provider = "nes_mock"
+    cfg.api.providers.nes_mock = {
+      api_type = "openai",
+      endpoint = string.format("http://127.0.0.1:%d/v1/chat/completions", port),
+      model = "mock-nes",
+      api_key = "test-key",
+    }
+
+    local buf = vim.api.nvim_create_buf(true, false)
+    vim.api.nvim_buf_set_name(buf, "/tmp/pi_nes_e2e.lua")
+    vim.bo[buf].filetype = "lua"
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
+      "local M = {}",
+      "",
+      "function M.greet(name)",
+      "  return 'hi ' .. name",
+      "end",
+      'local msg = M.greet("Ana")',
+    })
+    vim.api.nvim_set_current_buf(buf)
+    nes.snapshot(buf)
+
+    -- Simulate user editing line 3 (signature change).
+    vim.api.nvim_win_set_cursor(0, { 3, 0 })
+    vim.api.nvim_buf_set_lines(buf, 2, 3, false, { "function M.greet(name, prefix)" })
+    nes.record_edit(buf)
+    nes.trigger({ immediate = true })
+
+    local arrived = vim.wait(3000, function()
+      return nes.has_suggestion(buf)
+    end, 20)
+    assert(arrived, "NES suggestion did not arrive")
+
+    local marks = vim.api.nvim_buf_get_extmarks(buf, nes.namespace(), 0, -1, { details = true })
+    assert(#marks == 1 and marks[1][2] == 5, "expected NES extmark on 0-indexed row 5 (line 6)")
+    assert(marks[1][4].sign_text ~= nil and marks[1][4].virt_text ~= nil, "expected both sign_text and virt_text preview")
+
+    -- <M-n> jumps cursor to line 6 and applies the predicted edit cleanly.
+    assert(nes.jump_and_apply() == true, "jump_and_apply must return true")
+    assert(vim.api.nvim_win_get_cursor(0)[1] == 6, "cursor must jump to target line 6")
+    assert(vim.api.nvim_buf_get_lines(buf, 5, 6, false)[1] == 'local msg = M.greet("Ana", "Hola ")', "target line replacement mismatch")
+    assert(not nes.has_suggestion(buf), "NES suggestion must clear after apply")
+
+    vim.cmd("silent undo")
+    assert(vim.api.nvim_buf_get_lines(buf, 5, 6, false)[1] == 'local msg = M.greet("Ana")', "undo must revert NES edit in one step")
+
+    vim.api.nvim_buf_delete(buf, { force = true })
+  end)
+
+  pcall(function() srv:kill(9) end)
+  if not ok_run then
+    error(run_err)
+  end
+end)
+
 vim.fn.delete(tmp_state)
 if #failures > 0 then
   io.stderr:write("SMOKE FAIL\n  - " .. table.concat(failures, "\n  - ") .. "\n")

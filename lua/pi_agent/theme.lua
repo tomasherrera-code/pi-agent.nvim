@@ -43,6 +43,8 @@ local function apply_auto()
   vim.api.nvim_set_hl(0, "PiAgentMuted", { link = "Comment" })
   vim.api.nvim_set_hl(0, "PiAgentKey", { link = "Identifier" })
   vim.api.nvim_set_hl(0, "PiAgentGhostText", { link = "Comment" })
+  vim.api.nvim_set_hl(0, "PiAgentNesSign", { link = "DiagnosticHint" })
+  vim.api.nvim_set_hl(0, "PiAgentNesVirt", { link = "DiagnosticHint" })
 end
 
 local function apply_rose()
@@ -56,6 +58,8 @@ local function apply_rose()
   vim.api.nvim_set_hl(0, "PiAgentMuted", { fg = rose_palette.soft_rose })
   vim.api.nvim_set_hl(0, "PiAgentKey", { fg = rose_palette.active_pink })
   vim.api.nvim_set_hl(0, "PiAgentGhostText", { fg = "#8C6378", italic = true })
+  vim.api.nvim_set_hl(0, "PiAgentNesSign", { fg = rose_palette.active_pink, bold = true })
+  vim.api.nvim_set_hl(0, "PiAgentNesVirt", { fg = rose_palette.soft_rose, italic = true })
 end
 
 function M.apply()

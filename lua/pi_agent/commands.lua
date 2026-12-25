@@ -6,6 +6,7 @@ local input = require("pi_agent.ui.input")
 local providers = require("pi_agent.providers")
 local context = require("pi_agent.context")
 local completion = require("pi_agent.completion")
+local nes = require("pi_agent.nes")
 local icons = require("pi_agent.icons")
 local ui = require("pi_agent.ui")
 
@@ -342,6 +343,7 @@ local subcommands = {
   "menu",
   "toggle",
   "complete",
+  "nes",
   "open",
   "ask",
   "send",
@@ -381,6 +383,16 @@ local function dispatch_pi(cmd)
       completion.trigger({ immediate = true, force = true })
     else
       completion.toggle()
+    end
+  elseif sub == "nes" then
+    if rest == "apply" then
+      nes.jump_and_apply()
+    elseif rest == "dismiss" then
+      nes.dismiss()
+    elseif rest == "trigger" then
+      nes.trigger({ immediate = true, force = true })
+    else
+      nes.toggle()
     end
   elseif sub == "open" then
     local extra = rest ~= "" and vim.split(rest, " ", { trimempty = true }) or nil
