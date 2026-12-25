@@ -172,6 +172,9 @@ function M.apply_search_replace(buf_or_path, search_text, replace_text)
   if not vim.api.nvim_buf_is_valid(bufnr) then
     return false, "Invalid target buffer"
   end
+  if not vim.bo[bufnr].modifiable then
+    return false, "Target buffer is not modifiable"
+  end
 
   local buf_lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
   local norm_search = (search_text or ""):gsub("\r\n", "\n"):gsub("\n$", "")

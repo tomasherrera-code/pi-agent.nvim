@@ -122,6 +122,22 @@ odd/tasks/copilot-ai-suite.md -- 4-phase ODD roadmap (T1 done, T2 blocked awaiti
 
 ## Changelog
 
+- **2026-12-25 — E21/NotifyBackground Fixes, Quick-Menu Cheatsheet, 10-Language i18n & Multi-Distro Release (v0.6).**
+  - Added `lua/pi_agent/i18n.lua` supporting 10 major languages (`en`, `es`, `pt`,
+    `zh`, `ja`, `ko`, `fr`, `de`, `it`, `ru`) with automatic OS locale detection
+    (`LANG`/`LC_ALL`/`LC_MESSAGES`), persisted live switching (`:Pi lang`,
+    `<leader>aL`, `/lang`, Quick Menu).
+  - Added localized Keyboard Cheatsheet right inside Quick Menu (`:Pi`, `?`,
+    `:Pi keys`, `<leader>a?`).
+  - Eliminated `E21: Cannot make changes, 'modifiable' is off` by swallowing
+    mutating normal-mode keys on read-only floating windows (`ui/init.lua`),
+    redirecting `i`/`a`/`o` from the read-only chat transcript into the composer
+    input (`chat/init.lua`), and guarding `modifiable` in `completion` and `nes`.
+  - Added automatic `NotifyBackground` RGB fallback in `theme.lua` so
+    `transparent.nvim` + `nvim-notify` setups never emit background warnings.
+  - Added `LICENSE` (MIT) and multi-distro `README.md` (LazyVim, NvChad,
+    AstroNvim, Kickstart/`lazy.nvim`, AI agent adaptability, monthly update note).
+  - Verified 20/20 checks passing in `tests/smoke.lua` (`SMOKE OK`).
 - **2026-12-25 — Unified "At the Cursor" AI, `pi-(<modelo>)` Chat & UX Pruning (v0.5).**
   Applied user feedback from live Neovim testing plus the "At the Cursor" workflow:
   - **Unified "At the Cursor" (`lua/pi_agent/inline_edit.lua`, `<leader>aa`, `<C-i>`, `:InlineEdit`, `:Pi cursor`)**:

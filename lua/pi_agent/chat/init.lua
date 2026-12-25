@@ -13,6 +13,7 @@ local icons = require("pi_agent.icons")
 local theme = require("pi_agent.theme")
 local mentions = require("pi_agent.agent.mentions")
 local loop = require("pi_agent.agent.loop")
+local i18n = require("pi_agent.i18n")
 local ui = require("pi_agent.ui")
 
 local M = {}
@@ -48,12 +49,15 @@ local popup = {
   kind = nil, -- "slash" | "mention"
 }
 
-local SLASH_COMMANDS = {
-  { cmd = "/model", aliases = { "/models" }, icon = "model", desc = "Cambiar modelo activo" },
-  { cmd = "/thinking", aliases = { "/thiking", "/think" }, icon = "thinking", desc = "Cambiar nivel de pensamiento" },
-  { cmd = "/session", aliases = { "/sessions" }, icon = "resume", desc = "Nueva o reanudar sesión de chat" },
-  { cmd = "/clear", aliases = { "/reset" }, icon = "reset", desc = "Limpiar conversación actual" },
-}
+local function build_slash_commands()
+  return {
+    { cmd = "/model", aliases = { "/models" }, icon = "model", desc = i18n.t("slash_model") },
+    { cmd = "/thinking", aliases = { "/thiking", "/think" }, icon = "thinking", desc = i18n.t("slash_thinking") },
+    { cmd = "/session", aliases = { "/sessions" }, icon = "resume", desc = i18n.t("slash_session") },
+    { cmd = "/lang", aliases = { "/language", "/idioma" }, icon = "lang", desc = i18n.t("slash_lang") },
+    { cmd = "/clear", aliases = { "/reset" }, icon = "reset", desc = i18n.t("slash_clear") },
+  }
+end
 
 local MENTION_ITEMS = {
   { cmd = "@buffer", icon = "ask", desc = "Adjuntar archivo activo" },
@@ -116,6 +120,14 @@ function M.input_win()
   return state.iwin
 end
 
+function M.transcript_buf()
+  return state.tbuf
+end
+
+function M.transcript_win()
+  return state.twin
+end
+
 function M.is_open()
   return (state.twin ~= nil and vim.api.nvim_win_is_valid(state.twin))
     or (state.iwin ~= nil and vim.api.nvim_win_is_valid(state.iwin))
@@ -141,7 +153,7 @@ function M.slash_matches(prefix)
     return {}
   end
   local out = {}
-  for _, item in ipairs(SLASH_COMMANDS) do
+  for _, item in ipairs(build_slash_commands()) do
     local matched = (item.cmd:find(p, 1, true) == 1)
     if not matched then
       for _, al in ipairs(item.aliases or {}) do
@@ -433,7 +445,7 @@ local function ensure_buffers()
     append_transcript_lines({
       "# " .. icons.prefix("agent") .. M.title(),
       "",
-      "_Escribí `/` para `/model`, `/thinking`, `/session` o `@` para `@buffer`, `@selection`, `@diagnostics`, `@diff`._",
+      i18n.t("chat_intro"),
       "",
     })
   end
@@ -624,7 +636,7 @@ function M.reset()
     append_transcript_lines({
       "# " .. icons.prefix("agent") .. M.title(),
       "",
-      "_Escribí `/` para `/model`, `/thinking`, `/session` o `@` para `@buffer`, `@selection`, `@diagnostics`, `@diff`._",
+      i18n.t("chat_intro"),
       "",
     })
   end
@@ -701,6 +713,23 @@ local function handle_slash_command(text)
     return true
   end
 
+  if cmd == "lang" or cmd == "language" or cmd == "idioma" then
+    if rest ~= "" and i18n.set_lang(rest) then
+      append_transcript_lines({
+        string.format("> _%s%s_", icons.prefix("lang"), i18n.t("lang_updated", i18n.current_label())),
+        "",
+      })
+    else
+      i18n.select_language(function()
+        append_transcript_lines({
+          string.format("> _%s%s_", icons.prefix("lang"), i18n.t("lang_updated", i18n.current_label())),
+          "",
+        })
+      end)
+    end
+    return true
+  end
+
   if cmd == "clear" or cmd == "reset" then
     M.reset()
     return true
@@ -741,7 +770,7 @@ function M.send(raw_text)
 
   append_transcript_lines({
     "---",
-    "### Vos",
+    "### " .. i18n.t("chat_you"),
     text,
     "",
     "### " .. icons.prefix("agent") .. M.title(),
@@ -836,14 +865,27 @@ local function bind_chat_buffers()
   vim.keymap.set("n", "q", function() M.close() end, t_opts)
   vim.keymap.set("n", "<C-c>", function() M.stop() end, t_opts)
   vim.keymap.set("n", "C", function() M.reset() end, t_opts)
-  vim.keymap.set("n", "i", function()
+
+  -- Redirect insert-entry keys from read-only transcript straight into composer (prevents E21!).
+  local function focus_composer_insert()
     if state.iwin and vim.api.nvim_win_is_valid(state.iwin) then
       vim.api.nvim_set_current_win(state.iwin)
-      if has_ui() then
+      if has_ui() and state.ibuf and vim.bo[state.ibuf].modifiable then
         vim.cmd("startinsert")
       end
     end
-  end, t_opts)
+  end
+  for _, k in ipairs({ "i", "I", "a", "A", "o", "O" }) do
+    vim.keymap.set("n", k, focus_composer_insert, t_opts)
+  end
+  -- Swallow mutating normal/visual keys on read-only transcript so stray keys never raise E21
+  -- (while keeping y/Y yank, motions, and / search completely native).
+  for _, k in ipairs({ "c", "s", "S", "r", "R", "x", "X", "<Del>", "d", "D", "u", "U", "<C-r>", "p", "P", "J", "~", "=", ">", "<", "." }) do
+    vim.keymap.set("n", k, "<Nop>", t_opts)
+  end
+  for _, k in ipairs({ "c", "C", "s", "S", "r", "R", "x", "X", "<Del>", "d", "D", "u", "U", "p", "P", "J", "~", "=", ">", "<" }) do
+    vim.keymap.set("x", k, "<Nop>", t_opts)
+  end
 
   local i_opts = { buffer = state.ibuf, nowait = true, silent = true }
   vim.keymap.set({ "n", "i" }, "<CR>", function()

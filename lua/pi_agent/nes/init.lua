@@ -380,7 +380,7 @@ function M.jump_and_apply()
     return false
   end
   local buf = cur.buf
-  if buf ~= vim.api.nvim_get_current_buf() then
+  if buf ~= vim.api.nvim_get_current_buf() or not vim.bo[buf].modifiable then
     return false
   end
 

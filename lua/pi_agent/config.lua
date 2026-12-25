@@ -2,6 +2,8 @@
 local M = {}
 
 M.defaults = {
+  -- "auto" detects the OS language (LANG/LC_ALL) across en, es, pt, zh, ja, ko, fr, de, it, ru.
+  lang = "auto",
   agents = {
     -- Executable names probed (in order) to find agent TUI backends.
     binaries = { "gentle-shell", "pi", "agy" },
@@ -183,6 +185,8 @@ M.defaults = {
       models = "m",
       providers = "p",
       thinking = "h",
+      cheatsheet = "?",
+      lang = "L",
       status = "S",
       cancel = "c",
       session = "s",

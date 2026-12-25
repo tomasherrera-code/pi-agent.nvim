@@ -75,7 +75,9 @@ MAPPINGS                                        *pi-agent-mappings*
 
 Default prefix `<leader>a` (`keys.prefix`; per-key overrides in `keys.mappings`):
 
-  {prefix}<Space>  (n)   Quick Action Palette
+  {prefix}<Space>  (n)   Quick Action Palette (includes Cheatsheet & Language)
+  {prefix}?        (n)   Keyboard Cheatsheet (`:Pi keys`)
+  {prefix}L        (n)   Change UI language (`:Pi lang`)
   {prefix}C        (n/x) Toggle side-by-side `pi-(<modelo>)` chat
   {prefix}t        (n/t) Toggle persistent agent TUI
   {prefix}i        (n)   Toggle inline FIM ghost-text completion

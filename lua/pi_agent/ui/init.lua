@@ -2,10 +2,33 @@
 local config = require("pi_agent.config")
 local theme = require("pi_agent.theme")
 local icons = require("pi_agent.icons")
+local i18n = require("pi_agent.i18n")
 
 local M = {}
 
 local ns = vim.api.nvim_create_namespace("pi_agent_ui")
+
+local readonly_swallow_keys = {
+  "i", "I", "a", "A", "o", "O",
+  "c", "C", "s", "S", "r", "R",
+  "x", "X", "<Del>", "d", "D",
+  "u", "U", "<C-r>", "p", "P",
+  "J", "~", "=", ">", "<", ".",
+}
+
+local readonly_visual_swallow_keys = {
+  "c", "C", "s", "S", "r", "R", "x", "X", "<Del>", "d", "D", "u", "U", "p", "P", "J", "~", "=", ">", "<",
+}
+
+local function protect_readonly_buffer(buf)
+  local nop_opts = { buffer = buf, nowait = true, silent = true }
+  for _, k in ipairs(readonly_swallow_keys) do
+    vim.keymap.set("n", k, "<Nop>", nop_opts)
+  end
+  for _, k in ipairs(readonly_visual_swallow_keys) do
+    vim.keymap.set("x", k, "<Nop>", nop_opts)
+  end
+end
 
 local function has_ui()
   return #vim.api.nvim_list_uis() > 0
@@ -121,7 +144,7 @@ function M.select(items, opts, on_choice)
   local title_raw = (opts.title or opts.prompt or "pi"):gsub(":%s*$", "")
   local title_icon = opts.icon and icons.prefix(opts.icon) or icons.prefix("agent")
   local title = " " .. title_icon .. title_raw .. " "
-  local footer = " ⏎ elegir · j/k · / buscar · Esc "
+  local footer = opts.footer or i18n.t("footer_select")
 
   local width = math.min(
     math.max(max_width + 2, vim.fn.strdisplaywidth(title) + 6, vim.fn.strdisplaywidth(footer) + 4),
@@ -230,6 +253,7 @@ function M.select(items, opts, on_choice)
   end
 
   local map_opts = { buffer = buf, nowait = true, silent = true }
+  protect_readonly_buffer(buf)
   vim.keymap.set("n", "j", function() move(1) end, map_opts)
   vim.keymap.set("n", "<Down>", function() move(1) end, map_opts)
   vim.keymap.set("n", "<C-n>", function() move(1) end, map_opts)
@@ -254,6 +278,22 @@ function M.select(items, opts, on_choice)
         finish(i)
       end, map_opts)
     end
+  end
+
+  for k, handler in pairs(opts.extra_keys or {}) do
+    vim.keymap.set("n", k, function()
+      if done then
+        return
+      end
+      done = true
+      if vim.api.nvim_win_is_valid(win) then
+        pcall(vim.api.nvim_win_close, win, true)
+      end
+      if prev_win and vim.api.nvim_win_is_valid(prev_win) then
+        pcall(vim.api.nvim_set_current_win, prev_win)
+      end
+      vim.schedule(handler)
+    end, map_opts)
   end
 end
 
@@ -288,7 +328,7 @@ function M.card(rows, opts)
   theme.apply()
   local title_ic = icons.prefix(opts.icon or "status")
   local title = " " .. title_ic .. (opts.title or "pi-agent") .. " "
-  local footer = " q / Esc cerrar "
+  local footer = opts.footer or i18n.t("footer_card")
   local width = math.min(max_w + 2, math.max(40, math.floor(vim.o.columns * 0.72)))
   local height = #lines
   local row = math.max(1, math.floor((vim.o.lines - height) / 2) - 1)
@@ -348,6 +388,7 @@ function M.card(rows, opts)
   end
 
   local map_opts = { buffer = buf, nowait = true, silent = true }
+  protect_readonly_buffer(buf)
   for _, k in ipairs({ "q", "<Esc>", "<CR>", "<Space>", "<C-c>" }) do
     vim.keymap.set("n", k, close, map_opts)
   end

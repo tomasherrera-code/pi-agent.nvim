@@ -1046,6 +1046,75 @@ httpd.serve_forever()
   end
 end)
 
+-- 20. T6: E21 read-only guards, NotifyBackground fallback, Quick-Menu Keyboard Cheatsheet,
+--     and 10-language OS-auto-detected i18n (`zh`, `en`, `pt`, `es`, `ja`, `ko`, `fr`, `de`, `it`, `ru`).
+check("t6_e21_guard_cheatsheet_and_i18n_e2e", function()
+  local i18n = require("pi_agent.i18n")
+  local commands = require("pi_agent.commands")
+
+  -- A. System language auto-detection & 10 major languages
+  local langs = i18n.languages()
+  local by_code = {}
+  for _, l in ipairs(langs) do
+    by_code[l.code] = l
+  end
+  for _, required_code in ipairs({ "zh", "en", "pt", "es", "ja", "ko", "fr", "de", "it", "ru" }) do
+    assert(by_code[required_code], "missing i18n language: " .. required_code)
+  end
+
+  assert(i18n.detect_system_lang("zh_CN.UTF-8") == "zh", "zh_CN detection failed")
+  assert(i18n.detect_system_lang("pt_BR.UTF-8") == "pt", "pt_BR detection failed")
+  assert(i18n.detect_system_lang("es_AR.UTF-8") == "es", "es_AR detection failed")
+  assert(i18n.detect_system_lang("en_US.UTF-8") == "en", "en_US detection failed")
+  assert(i18n.detect_system_lang("ja_JP.UTF-8") == "ja", "ja_JP detection failed")
+  assert(i18n.detect_system_lang("ko_KR.UTF-8") == "ko", "ko_KR detection failed")
+  assert(i18n.detect_system_lang("fr_FR.UTF-8") == "fr", "fr_FR detection failed")
+  assert(i18n.detect_system_lang("de_DE.UTF-8") == "de", "de_DE detection failed")
+
+  i18n.set_lang("zh")
+  assert(i18n.current() == "zh", "failed switching lang to zh")
+  local zh_cheat = i18n.t("menu_cheatsheet")
+  i18n.set_lang("pt")
+  local pt_cheat = i18n.t("menu_cheatsheet")
+  i18n.set_lang("en")
+  local en_cheat = i18n.t("menu_cheatsheet")
+  i18n.set_lang("es")
+  local es_cheat = i18n.t("menu_cheatsheet")
+  assert(zh_cheat ~= en_cheat and pt_cheat ~= en_cheat and es_cheat ~= en_cheat, "translations must differ across zh/pt/en/es")
+
+  -- B. Quick Menu contains Keyboard Cheatsheet & Language Switcher + :Pi keys / :Pi lang completions
+  local completions = vim.fn.getcompletion("Pi ", "cmdline")
+  local cset = {}
+  for _, c in ipairs(completions) do cset[c] = true end
+  assert(cset.keys and cset.lang, "missing :Pi keys or :Pi lang completion")
+
+  local menu_items = commands.menu_items()
+  local has_cheat, has_lang = false, false
+  for _, it in ipairs(menu_items) do
+    if it.id == "cheatsheet" then has_cheat = true end
+    if it.id == "lang" then has_lang = true end
+  end
+  assert(has_cheat and has_lang, "Quick Menu must include both Keyboard Cheatsheet and Language options")
+
+  local rows = commands.cheatsheet_rows()
+  assert(type(rows) == "table" and #rows >= 8, "cheatsheet_rows must list all core plugin keybindings")
+
+  -- C. NotifyBackground safety fallback & E21 protection on chat transcript
+  local nb = vim.api.nvim_get_hl(0, { name = "NotifyBackground", link = false })
+  assert(nb and nb.bg ~= nil, "NotifyBackground must have a non-nil RGB background to prevent nvim-notify warnings")
+
+  local chat = require("pi_agent.chat")
+  chat.open({ focus = false })
+  vim.v.errmsg = ""
+  vim.api.nvim_set_current_win(chat.transcript_win())
+  vim.api.nvim_feedkeys("xdpu.", "mx", false)
+  assert(vim.v.errmsg == "", "mutating keys on read-only chat transcript raised error: " .. tostring(vim.v.errmsg))
+  vim.api.nvim_feedkeys("i", "mx", false)
+  assert(vim.v.errmsg == "", "insert key on read-only chat transcript raised error: " .. tostring(vim.v.errmsg))
+  assert(vim.api.nvim_get_current_win() == chat.input_win(), "pressing 'i' on transcript must redirect focus to editable composer")
+  chat.close()
+end)
+
 vim.fn.delete(tmp_chat_sessions)
 vim.fn.delete(tmp_state)
 if #failures > 0 then

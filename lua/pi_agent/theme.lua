@@ -63,6 +63,14 @@ local function apply_rose()
 end
 
 function M.apply()
+  -- Ensure nvim-notify always has a valid RGB NotifyBackground even when
+  -- transparency plugins (e.g. transparent.nvim) clear Normal's background.
+  local ok_nb, nb = pcall(vim.api.nvim_get_hl, 0, { name = "NotifyBackground", link = false })
+  if not ok_nb or not nb or nb.bg == nil then
+    local fallback_bg = (vim.o.background == "light") and "#ffffff" or "#000000"
+    vim.api.nvim_set_hl(0, "NotifyBackground", { bg = fallback_bg })
+  end
+
   if not config.current.theme.enabled then
     return
   end
@@ -74,14 +82,16 @@ function M.apply()
 end
 
 function M.setup()
+  M.apply()
   if not config.current.theme.enabled then
     return
   end
-  M.apply()
   local group = vim.api.nvim_create_augroup("PiAgentTheme", { clear = true })
-  vim.api.nvim_create_autocmd("ColorScheme", {
+  vim.api.nvim_create_autocmd({ "ColorScheme", "VimEnter" }, {
     group = group,
-    callback = M.apply,
+    callback = function()
+      vim.schedule(M.apply)
+    end,
   })
   vim.api.nvim_create_autocmd("BufWinEnter", {
     group = group,

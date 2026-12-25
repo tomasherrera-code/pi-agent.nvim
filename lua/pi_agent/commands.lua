@@ -11,6 +11,7 @@ local nes = require("pi_agent.nes")
 local chat = require("pi_agent.chat")
 local mcp = require("pi_agent.mcp")
 local icons = require("pi_agent.icons")
+local i18n = require("pi_agent.i18n")
 local ui = require("pi_agent.ui")
 
 local M = {}
@@ -210,23 +211,109 @@ function M.status()
   })
 end
 
---- Quick Action Palette (:Pi with no arguments or <leader>a<Space>).
-function M.menu()
+--- Structured keyboard cheatsheet rows localized in the active language.
+--- @return table[]
+function M.cheatsheet_rows()
+  local p = (config.current.keys and config.current.keys.prefix) or "<leader>a"
+  local cursor_key = ((config.current.inline_edit and config.current.inline_edit.keymap) or "<C-i>")
+  local fim_km = (config.current.completion and config.current.completion.keymap) or {}
+  local nes_km = (config.current.nes and config.current.nes.keymap) or {}
+
+  return {
+    {
+      icon = "menu",
+      label = i18n.t("cs_quick_menu"),
+      value = (key_hint("menu") or (p .. "<Space>")) .. " · :Pi",
+      value_hl = "PiAgentKey",
+    },
+    {
+      icon = "ask",
+      label = i18n.t("cs_side_chat"),
+      value = (key_hint("chat") or (p .. "C")) .. " · :PiChat",
+      value_hl = "PiAgentKey",
+    },
+    {
+      icon = "edit",
+      label = i18n.t("cs_at_cursor"),
+      value = (key_hint("cursor") or (p .. "a")) .. " · " .. tostring(cursor_key),
+      value_hl = "PiAgentKey",
+    },
+    {
+      icon = "completion",
+      label = i18n.t("cs_fim_accept"),
+      value = string.format("%s · %s · %s", fim_km.accept or "<Tab>", fim_km.accept_word or "<C-Right>", fim_km.dismiss or "<C-e>"),
+      value_hl = "PiAgentKey",
+    },
+    {
+      icon = "send",
+      label = i18n.t("cs_nes"),
+      value = tostring(nes_km.jump_apply or "<M-n>"),
+      value_hl = "PiAgentKey",
+    },
+    {
+      icon = "check",
+      label = i18n.t("cs_hunks"),
+      value = "ga · gr · :AgentAccept / :AgentReject",
+      value_hl = "PiAgentKey",
+    },
+    {
+      icon = "agent",
+      label = i18n.t("cs_tui"),
+      value = key_hint("toggle") or (p .. "t"),
+      value_hl = "PiAgentKey",
+    },
+    {
+      icon = "completion",
+      label = i18n.t("cs_fim_toggle"),
+      value = key_hint("complete") or (p .. "i"),
+      value_hl = "PiAgentKey",
+    },
+    {
+      icon = "model",
+      label = i18n.t("cs_model_think"),
+      value = (key_hint("models") or (p .. "m")) .. " · " .. (key_hint("thinking") or (p .. "h")),
+      value_hl = "PiAgentKey",
+    },
+    {
+      icon = "lang",
+      label = i18n.t("cs_chat_slash"),
+      value = "/model · /thinking · /session · /lang",
+      value_hl = "PiAgentActive",
+    },
+  }
+end
+
+--- Display the floating Keyboard Cheatsheet card.
+function M.cheatsheet()
+  ui.card(M.cheatsheet_rows(), {
+    title = i18n.t("cheatsheet_title"),
+    icon = "keyboard",
+  })
+end
+
+--- Build localized Quick Action Palette items.
+--- @return table[]
+function M.menu_items()
   local sel = agents.selection()
   local model_short = chat.active_model_short()
   local think_lvl = (sel.thinking and sel.thinking ~= "") and sel.thinking or "off"
   local chat_name = chat.title()
 
+  local tui_label = terminal.is_visible() and i18n.t("menu_tui_hide")
+    or (terminal.is_running() and i18n.t("menu_tui_show") or i18n.t("menu_tui_open"))
+
   local items = {
     {
-      label = (chat.is_open() and "Cerrar " or "Abrir ") .. chat_name .. " lateral",
+      id = "chat",
+      label = chat.is_open() and i18n.t("menu_chat_close", chat_name) or i18n.t("menu_chat_open", chat_name),
       icon = "ask",
       hint = key_hint("chat") or ":Pi chat",
       hint_hl = "PiAgentKey",
       run = chat.toggle,
     },
     {
-      label = "Agente en el cursor (preguntar o editar)",
+      id = "cursor",
+      label = i18n.t("menu_cursor"),
       icon = "edit",
       hint = (key_hint("cursor") or "<C-i>"),
       hint_hl = "PiAgentKey",
@@ -235,21 +322,24 @@ function M.menu()
       end,
     },
     {
-      label = terminal.is_visible() and "Ocultar terminal TUI" or (terminal.is_running() and "Mostrar terminal TUI" or "Abrir terminal TUI"),
+      id = "tui",
+      label = tui_label,
       icon = "agent",
       hint = key_hint("toggle"),
       hint_hl = "PiAgentKey",
       run = M.toggle_tui,
     },
     {
-      label = config.current.completion.enabled and "Pausar autocompletado inline" or "Activar autocompletado inline",
+      id = "fim",
+      label = config.current.completion.enabled and i18n.t("menu_fim_pause") or i18n.t("menu_fim_enable"),
       icon = "completion",
       hint = key_hint("complete"),
       hint_hl = "PiAgentKey",
       run = completion.toggle,
     },
     {
-      label = "Cambiar modelo",
+      id = "models",
+      label = i18n.t("menu_model"),
       icon = "model",
       hint = model_short .. (key_hint("models") and ("  " .. key_hint("models")) or ""),
       run = function()
@@ -257,7 +347,8 @@ function M.menu()
       end,
     },
     {
-      label = "Nivel de thinking",
+      id = "thinking",
+      label = i18n.t("menu_thinking"),
       icon_raw = icons.thinking_level(think_lvl),
       hint = think_lvl .. (key_hint("thinking") and ("  " .. key_hint("thinking")) or ""),
       run = function()
@@ -265,21 +356,41 @@ function M.menu()
       end,
     },
     {
-      label = "Reanudar sesión",
+      id = "resume",
+      label = i18n.t("menu_resume"),
       icon = "resume",
       hint = key_hint("resume"),
       hint_hl = "PiAgentKey",
       run = M.resume_session,
     },
     {
-      label = "Proveedores y modelos locales",
+      id = "providers",
+      label = i18n.t("menu_providers"),
       icon = "providers",
       hint = key_hint("providers"),
       hint_hl = "PiAgentKey",
       run = providers.manage,
     },
     {
-      label = "Estado del agente",
+      id = "cheatsheet",
+      label = i18n.t("menu_cheatsheet"),
+      icon = "keyboard",
+      hint = "?  " .. (key_hint("cheatsheet") or ":Pi keys"),
+      hint_hl = "PiAgentKey",
+      run = M.cheatsheet,
+    },
+    {
+      id = "lang",
+      label = i18n.t("menu_lang"),
+      icon = "lang",
+      hint = i18n.current_label() .. "  " .. (key_hint("lang") or ":Pi lang"),
+      run = function()
+        i18n.select_language()
+      end,
+    },
+    {
+      id = "status",
+      label = i18n.t("menu_status"),
       icon = "status",
       hint = key_hint("status"),
       hint_hl = "PiAgentKey",
@@ -289,16 +400,25 @@ function M.menu()
 
   if terminal.is_running() then
     table.insert(items, {
-      label = "Reiniciar sesión de terminal",
+      id = "reset_tui",
+      label = i18n.t("menu_reset_tui"),
       icon = "reset",
       hint = ":Pi reset",
       run = M.reset_tui,
     })
   end
 
-  ui.select(items, {
-    title = chat_name,
+  return items
+end
+
+--- Quick Action Palette (:Pi with no arguments or <leader>a<Space>).
+function M.menu()
+  ui.select(M.menu_items(), {
+    title = chat.title(),
     icon = "agent",
+    extra_keys = {
+      ["?"] = M.cheatsheet,
+    },
   }, function(choice)
     if choice and choice.run then
       choice.run()
@@ -310,6 +430,8 @@ local subcommands = {
   "menu",
   "chat",
   "cursor",
+  "keys",
+  "lang",
   "toggle",
   "complete",
   "nes",
@@ -370,6 +492,18 @@ local function dispatch_pi(cmd)
     end
   elseif sub == "cursor" or sub == "write" or sub == "edit" then
     inline_edit.prompt(rest ~= "" and { args = rest } or nil)
+  elseif sub == "keys" or sub == "cheatsheet" or sub == "help" then
+    M.cheatsheet()
+  elseif sub == "lang" or sub == "language" or sub == "idioma" then
+    if rest ~= "" then
+      if i18n.set_lang(rest) then
+        ui.echo("check", i18n.t("lang_updated", i18n.current_label()), "PiAgentActive")
+      else
+        i18n.select_language()
+      end
+    else
+      i18n.select_language()
+    end
   elseif sub == "complete" or sub == "fim" then
     if rest == "on" then
       completion.enable()
@@ -437,6 +571,14 @@ function M.setup()
           return vim.tbl_filter(function(l)
             return l:find(arg_lead, 1, true) == 1
           end, { "toggle", "on", "off", "trigger" })
+        elseif parts[2] == "lang" then
+          local codes = { "auto" }
+          for _, l in ipairs(i18n.languages()) do
+            table.insert(codes, l.code)
+          end
+          return vim.tbl_filter(function(c)
+            return c:find(arg_lead, 1, true) == 1
+          end, codes)
         end
         return {}
       end

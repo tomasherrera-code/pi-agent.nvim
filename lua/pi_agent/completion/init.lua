@@ -128,6 +128,9 @@ function M.dismiss()
 end
 
 local function insert_at_cursor(buf, row, col, chunk)
+  if not vim.api.nvim_buf_is_valid(buf) or not vim.bo[buf].modifiable then
+    return row, col
+  end
   local parts = vim.split(chunk, "\n", { plain = true })
   vim.api.nvim_buf_set_text(buf, row - 1, col, row - 1, col, parts)
   local new_row, new_col

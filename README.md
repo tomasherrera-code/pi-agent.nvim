@@ -1,78 +1,92 @@
 # pi-agent.nvim
 
-Minimalist, colorscheme-adaptive AI coding suite for Neovim. Combines
-**Copilot-style inline ghost-text autocompletion (FIM)** over streaming SSE with
-persistent floating TUI sessions, buffer and visual-selection prompts, cached
-model & thinking pickers, and 2-step local/cloud provider setup.
+> Minimalist, colorscheme-adaptive AI coding suite for **Neovim 0.10+** — combining **Copilot-style Inline Ghost Text (FIM)**, **At-the-Cursor Q&A & Live Streaming Edits**, **Next Edit Suggestions (NES)**, **Side-by-Side `pi-(model)` Chat with Live Buffer Diff Hunks**, **Persistent Agent TUI**, **MCP (`stdio`)**, and **10-Language Auto-Detected i18n** with zero mandatory plugin dependencies.
 
-Zero mandatory plugin dependencies: floating terminals, menus, visual-selection
-capture, and status cards work out of the box on stock Neovim >= 0.10 while
-adapting automatically to your active colorscheme.
+---
 
-## Highlights
+## ✨ Key Features
 
-- **Copilot-style Inline FIM Ghost Text (Phase 1)** — Streaming SSE suggestions
-  via `curl` + `vim.system` rendered with `nvim_buf_set_extmark` (`virt_text` +
-  `virt_lines`), `vim.uv.new_timer()` debouncing, instant `:kill()` cancellation,
-  0ms type-through prefix shifting, `<Tab>` full accept (conflict-free with
-  `nvim-cmp` / `blink.cmp`), `<C-Right>` word-by-word accept, `<M-Right>` line
-  accept, and `<C-e>` dismiss.
-- **At the Cursor (`<leader>aa` / `<C-i>` / `:InlineEdit` / `:Pi cursor`)** —
-  Invoke the AI directly over your cursor line or visual selection to **ask
-  questions OR request code changes**:
-  - **Questions**: answers stream directly below the cursor line as virtual
-    lines (`virt_lines`) **without modifying the file** (`q` / `<Esc>` closes).
-  - **Code additions & edits**: changes stream directly into the buffer
-    **unsaved** so you can review them or revert everything in one keystroke
-    with **`u`** (`undojoin`).
-- **Next Edit Suggestions — NES (Phase 2, `<M-n>`)** — Tracks buffer edits
-  (`TextChanged` / `BufWritePost`), predicts follow-up modifications on other
-  lines (call sites, imports, types) with a margin sign + EOL preview, and jumps
-  + applies atomically on `<M-n>`.
-- **Side-by-Side `pi-(<modelo>)` Chat & Autonomous Agent (Phase 3, `<leader>aC` / `:PiChat`)** —
-  Vertical split panel beside your code named dynamically after the active model
-  (`pi-(gemini-2.5-flash)`, etc.). Type `/` for an **automatic floating
-  autocomplete menu** with `/model`, `/thinking` (also `/thiking`), `/session`
-  (create or resume persisted chat threads), and `/clear`; type `@` for
-  `@buffer`, `@selection`, `@diagnostics`, `@diff`, and `@file:path`. Edits
-  render live green/red diff hunks directly in your code buffer (`:AgentAccept`
-  / `:AgentReject` or `ga` / `gr`).
-- **Project Rules & `stdio` MCP Client (Phase 4)** —
-  Auto-loads `.nvim-ai.md` / `.cursorrules` / `AGENTS.md` from the repository
-  root and connects external JSON-RPC MCP tool servers over `stdio` (`:Pi mcp`).
-- **Adaptive minimalist UI** — Links to `NormalFloat`, `FloatBorder`,
-  `FloatTitle`, and `Comment` so windows match any system/editor theme (dark or
-  light). Optional `"rose"` preset preserves the original `Gentle-shell.lua`
-  palette.
-- **Semantic icons** — Every option, capability (`󰧑` reasoning, `󰋩` vision),
-  and thinking intensity (`󰤄` `off` → `󱐋` `xhigh`) carries a matched Nerd Font
-  icon (`ui.icons = false` disables all icons cleanly).
-- **Zero-dep persistent floating TUI** — `<leader>at` toggles a floating (or
-  `right` / `bottom` split) terminal using `jobstart({ term = true })`, keeping
-  the session alive in the background.
-- **Live TUI injection & native visual selection** — Send the current buffer or
-  any visual selection (`<leader>aa` / `<leader>av` / `:'<,'>Pi send`) without
-  requiring `pi.nvim`; when a TUI session is already running, prompts are
-  injected directly into it via bracketed paste.
-- **Instant model & action menus** — `:Pi` opens a quick Action Palette; model
-  lists are cached in memory after the first fetch (`0ms` re-open) with an
-  in-menu reload option.
+- **󱜙 Inline Ghost-Text Completion (FIM)** — Streaming Server-Sent Events (`curl` + `vim.system`) rendered via `nvim_buf_set_extmark` (`virt_text` + `virt_lines`), `vim.uv` debouncing, instant `:kill()` cancellation, `0ms` type-through shifting, full `<Tab>` accept (lazy-load safe with `nvim-cmp` and `blink.cmp`), `<C-Right>` word-by-word accept, `<M-Right>` line accept, and `<C-e>` dismiss.
+- **󰏫 Unified "At the Cursor" AI (`<leader>aa` / `<C-i>`)** — Invoke the AI directly where your cursor sits:
+  - **Ask a question**: the answer streams as clean virtual lines **directly below your cursor line without modifying the file** (`q` or `<Esc>` dismisses).
+  - **Request new code or edits**: streams pure code **directly into your buffer unsaved**, grouped into a single native **`u` (Undo)** step (`undojoin`) so you can review or revert instantly.
+- **󰁔 Next Edit Suggestions — NES (`<M-n>`)** — Tracks recent buffer edits (`TextChanged` / `BufWritePost`), predicts the next logical change elsewhere in the file (imports, call sites, types) with a subtle margin sign + preview, and jumps & applies atomically on `<M-n>`.
+- **󰭹 Side-by-Side `pi-(model)` Chat & Autonomous Agent (`<leader>aC` / `:PiChat`)** — Vertical split beside your open code dynamically titled after your active model (`pi-(gemini-2.5-flash)`, `pi-(kimi-k3.1-pro)`, etc.):
+  - **Automatic `/` floating autocomplete**: type `/` to pick `/model`, `/thinking`, `/session` (create or resume persisted chat threads), `/lang`, or `/clear`.
+  - **Automatic `@` context mentions**: `@buffer`, `@selection`, `@diagnostics`, `@diff`, and `@file:path`.
+  - **Autonomous Tool Loop & Live Green/Red Diff Hunks**: `read_file`, `grep_search` (`rg`), `edit_file` (`SEARCH/REPLACE`), and `run_command` (with confirmation prompt for destructive commands). File edits render **live green/red diff hunks directly inside your code buffer** — accept or reject per hunk with `ga` / `gr` or `:AgentAccept` / `:AgentReject`.
+- **󰌌 Built-in Keyboard Cheatsheet & 󰗊 10-Language Auto-Detection** — Open `<leader>a<Space>` (`:Pi`) and press `?` to inspect all shortcuts at a glance. Automatically detects your OS language (`LANG` / `LC_ALL`) across **English, Español, Português, 简体中文, 日本語, 한국어, Français, Deutsch, Italiano, and Русский**, with live switching via `:Pi lang` or `/lang`.
 
-## Requirements
+---
 
-- Neovim >= 0.10
-- At least one agent binary on `$PATH`: `gentle-shell`, `pi`, `agy`, or custom
-- Optional: Nerd Font (when `ui.icons = true`)
-- Optional: [pablopunk/pi.nvim](https://github.com/pablopunk/pi.nvim) (inline `pi.run` edits)
-- Optional: [folke/snacks.nvim](https://github.com/folke/snacks.nvim) (when `terminal.provider = "snacks"`)
-- Optional: [folke/which-key.nvim](https://github.com/folke/which-key.nvim) (auto-discovers shortcut labels & icons)
+## 🚀 Why `pi-agent.nvim` Stands Out
 
-## Install (lazy.nvim)
+1. **True Zero-Dependency Native UI** — Built exclusively on modern Neovim 0.10+ primitives (`vim.uv`, `vim.system`, `vim.treesitter`, `vim.diagnostic`, `nvim_open_win`, `nvim_buf_set_extmark`). No `plenary.nvim`, `nui.nvim`, `dressing.nvim`, or `snacks.nvim` required.
+2. **System & Colorscheme Adaptive** — Inherits `NormalFloat`, `FloatBorder`, `FloatTitle`, `Comment`, `DiffAdd`, and `DiffDelete` automatically (dark, light, or transparent themes like `transparent.nvim` + `nvim-notify`). Includes an optional `"rose"` preset.
+3. **Non-Blocking & Credential-Safe** — All network & CLI calls stream asynchronously; API headers are piped to `curl -K -` over `stdin` so secrets **never** leak into `/proc/<pid>/cmdline` (`ps aux`) or temporary files.
+4. **Zero Keymap Clashes** — Automatically re-chains `<Tab>` after `InsertEnter` so lazy-loaded `nvim-cmp` and `blink.cmp` popups keep priority whenever open.
+
+---
+
+## 🤖 AI Agent & Provider Adaptability
+
+`pi-agent.nvim` adapts dynamically to whatever AI tools and credentials exist on your machine:
+
+- **Agent CLI Auto-Discovery**: Probes `gentle-shell`, `pi`, `agy`, or any custom agent binary on `$PATH` for persistent floating TUI sessions (`<leader>at`), while delegating inline features to `pablopunk/pi.nvim` when installed.
+- **Multi-Provider HTTP/SSE Adapters**: Works out of the box with **Google Gemini**, **OpenAI**, **NVIDIA NIM**, **OpenRouter**, **Groq**, **DeepSeek**, **Ollama** (`localhost:11434`), **LM Studio** (`localhost:1234`), and any custom OpenAI-compatible proxy — reading keys from `setup()` functions, environment variables, `models.json`, or `pi` / `gentle-shell auth`.
+- **Project Rules & MCP (`stdio`)**: Automatically loads `.nvim-ai.md`, `.cursorrules`, and `AGENTS.md` from your Git root and connects external **Model Context Protocol (MCP)** JSON-RPC 2.0 servers over `stdio` (`:Pi mcp`).
+
+---
+
+## 📦 Installation (LazyVim, NvChad, AstroNvim & `lazy.nvim`)
+
+### Requirements
+- **Neovim >= 0.10** (`0.10`, `0.11`, `0.12`, or `0.13+`)
+- `curl` on `$PATH` (for SSE streaming) and `rg` (ripgrep, optional for agent `grep_search`)
+- At least one LLM API key (env var, Ollama/LM Studio local server, or `pi` / `gentle-shell` binary)
+
+### 1. LazyVim
+Create `~/.config/nvim/lua/plugins/pi-agent.lua`:
+
+```lua
+return {
+  "tomasherrera-code/pi-agent.nvim",
+  event = "VeryLazy",
+  opts = {
+    -- Adapts automatically to your LazyVim colorscheme and OS language!
+  },
+}
+```
+
+### 2. NvChad
+Create `~/.config/nvim/lua/plugins/custom/pi_agent.lua` (or add inside `lua/plugins/init.lua`):
+
+```lua
+return {
+  "tomasherrera-code/pi-agent.nvim",
+  lazy = false,
+  opts = {},
+}
+```
+
+### 3. AstroNvim (v4+)
+Create `~/.config/nvim/lua/plugins/pi_agent.lua`:
+
+```lua
+---@type LazySpec
+return {
+  "tomasherrera-code/pi-agent.nvim",
+  event = "User AstroFile",
+  opts = {},
+}
+```
+
+### 4. Kickstart.nvim / Standard `lazy.nvim`
+Add to your `require("lazy").setup({ ... })` plugin list:
 
 ```lua
 {
-  dir = "~/Projects/plugin-nvim",
-  name = "pi-agent.nvim",
+  "tomasherrera-code/pi-agent.nvim",
   lazy = false,
   config = function()
     require("pi_agent").setup({})
@@ -80,139 +94,110 @@ adapting automatically to your active colorscheme.
 }
 ```
 
-## Configuration
+Run `:checkhealth pi_agent` after installing to verify your environment and active providers.
 
-All fields shown with their defaults:
+---
+
+## ⌨️ Keyboard Cheatsheet & Commands
+
+Press **`<leader>a<Space>`** (or run **`:Pi`**) to open the **Quick Menu**, then press **`?`** anytime to view the live localized **Keyboard Cheatsheet**.
+
+| Shortcut | Mode | Action |
+| --- | --- | --- |
+| `<leader>a<Space>` / `:Pi` | `n` | `󰍜` Open Quick Menu (includes Cheatsheet & Language Switcher) |
+| `<leader>aC` / `:PiChat` | `n`, `x` | `󰭹` Toggle **`pi-(model)`** side-by-side chat beside your code |
+| `<leader>aa` / `<C-i>` / `:InlineEdit` | `n`, `v` | `󰏫` **At the Cursor**: virtual answer below line OR unsaved edit (`u` undo) |
+| `<Tab>` / `<C-Right>` / `<C-e>` | `i` | `󱜙` Accept full ghost text / next word / dismiss |
+| `<M-n>` / `:Pi nes` | `n`, `i` | `󰁔` Jump & apply Next Edit Suggestion (NES) |
+| `ga` / `gr` | `n` | `✓` Accept / `󰜺` Reject green/red agent diff hunk under cursor |
+| `<leader>at` / `:Pi toggle` | `n`, `t` | `󰚩` Toggle persistent floating agent TUI |
+| `<leader>ai` / `:Pi complete` | `n` | `󱜙` Toggle inline FIM ghost-text completion |
+| `<leader>am` / `<leader>ah` | `n` | `󰘦` Change unified model / `󰧑` Thinking level |
+| `<leader>ap` / `:Pi providers` | `n` | `󰌆` OAuth/API-key auth, 2-step Ollama/LM Studio setup, `models.json` |
+| `<leader>a?` / `:Pi keys` | `n` | `󰌌` Open Keyboard Cheatsheet |
+| `<leader>aL` / `:Pi lang` | `n` | `󰗊` Switch UI language (`auto`, `en`, `es`, `pt`, `zh`, `ja`, `ko`, `fr`, `de`, `it`, `ru`) |
+| `<leader>aS` / `:Pi status` | `n` | `󰓙` Floating status card |
+
+### Inside `pi-(model)` Side Chat
+Type **`/`** in the chat message box to open the floating command menu:
+- `/model` — Switch active model (updates `pi-(model)` title live)
+- `/thinking` — Switch reasoning depth (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`)
+- `/session` — Create a clean chat session or resume any saved conversation
+- `/lang` — Switch UI language live
+- `/clear` — Clear current messages
+
+---
+
+## ⚙️ Full Configuration (Defaults)
 
 ```lua
 require("pi_agent").setup({
-  agents = {
-    binaries = { "gentle-shell", "pi", "agy" },
-    backend = nil,         -- force one: "pi", "agy", "/path/to/bin"
-    extra_args = {},       -- appended to every TUI command
-    models_json = nil,     -- custom models.json path
+  lang = "auto", -- "auto" (OS locale) | "en" | "es" | "pt" | "zh" | "ja" | "ko" | "fr" | "de" | "it" | "ru"
+  theme = {
+    enabled = true,
+    preset = "auto", -- "auto" (adapts to your colorscheme) | "rose"
+  },
+  ui = {
+    icons = true,
+    picker = "float", -- "float" | "system"
+    border = "rounded",
   },
   completion = {
     enabled = true,
     auto_trigger = true,
     debounce_ms = 180,
-    provider = "auto",     -- "auto" | "google" | "nvidia" | "openrouter" | "openai" | "groq" | "ollama"
-    model = nil,           -- override provider default model
-    max_tokens = 160,
+    provider = "auto", -- "auto" | "google" | "openai" | "openrouter" | "nvidia" | "groq" | "deepseek" | "ollama"
+    model = nil,
     keymap = {
       accept = "<Tab>",
       accept_word = "<C-Right>",
       accept_line = "<M-Right>",
       dismiss = "<C-e>",
       trigger = "<M-\\>",
-      prioritize_ghost = false,
     },
   },
-  theme = {
+  nes = {
     enabled = true,
-    preset = "auto",       -- "auto" (adapts to system/colorscheme) | "rose"
+    debounce_ms = 550,
+    keymap = { jump_apply = "<M-n>", dismiss = "<M-e>" },
   },
-  ui = {
-    icons = true,          -- semantic Nerd Font icons per option
-    picker = "float",      -- "float" (built-in minimalist menu) | "system" (vim.ui.select)
-    border = "rounded",
+  inline_edit = {
+    enabled = true,
+    keymap = "<C-i>",
   },
-  context = {
-    diagnostics = true,    -- attach buffer/range LSP diagnostics when present
+  chat = {
+    width = 0.42,
+    input_height = 4,
+    enable_tools = true,
   },
   terminal = {
-    provider = "native",   -- "native" | "snacks"
-    layout = "float",      -- "float" | "right" | "bottom"
-    width = 0.86,
-    height = 0.84,
-    split_width = 0.42,
-    split_height = 0.35,
-    border = "rounded",
-    reuse_session = true,  -- inject prompts into running TUI session
+    provider = "native", -- "native" | "snacks"
+    layout = "float",    -- "float" | "right" | "bottom"
+    reuse_session = true,
   },
-  keys = {
-    enabled = true,
-    prefix = "<leader>a",
-    show_unavailable = false,
-    mappings = {           -- set any key to false to disable it
-      menu = "<Space>",
-      ask = "a",
-      send_tui = "v",
-      toggle = "t",
-      resume = "r",
-      continue = "R",
-      models = "m",
-      providers = "p",
-      thinking = "h",
-      status = "S",
-      cancel = "c",        -- registered only when pi.nvim is installed
-      session = "s",       -- registered only when pi.nvim is installed
-      log = "l",           -- registered only when pi.nvim is installed
-    },
-  },
-  pi_nvim = {
-    enabled = true,
-    opts = {
-      thinking = "off",
-      skills = true,
-      extensions = true,
-      session = true,
-      context = { diagnostics = { enabled = true } },
+  mcp = {
+    servers = {
+      -- filesystem = { command = { "npx", "-y", "@modelcontextprotocol/server-filesystem", "." } },
     },
   },
 })
 ```
 
-## Commands
+---
 
-Unified `:Pi` command (with `<Tab>` completion and visual range support):
+## 💖 Support & Monthly Updates / Apoyo y Actualizaciones Mensuales
 
-| Command | Action |
-| --- | --- |
-| `:Pi` | Open the quick Action Palette |
-| `:Pi chat [open\|close\|reset\|prompt]` | Toggle side-by-side `pi-(<modelo>)` chat beside your code (`:PiChat`, `<leader>aC`) |
-| `:Pi cursor [prompt]` / `:InlineEdit [prompt]` | **At the Cursor**: virtual answer below line or unsaved buffer edit (`u` to undo) |
-| `:AgentAccept [all]` / `:AgentReject [all]` | Accept or reject visual green/red diff hunks (`ga` / `gr` in buffer) |
-| `:Pi nes [toggle\|trigger\|apply\|dismiss]` | Next Edit Suggestions (`<M-n>` jump & apply) |
-| `:Pi mcp` | Show connected `stdio` MCP servers and tool counts |
-| `:Pi toggle` | Show / hide the persistent agent TUI |
-| `:'<,'>Pi [send] [prompt]` | Send visual selection + prompt to TUI |
-| `:Pi models [refresh]` | Pick active unified model (cached; `refresh` reloads) |
-| `:Pi thinking [level]` | Pick or set thinking level (`off`..`xhigh`) |
-| `:Pi providers` | OAuth/API-key login, 2-step Ollama/LM Studio preset, or edit `models.json` |
-| `:Pi resume` | Resume a TUI session |
-| `:Pi status` | Show floating status card |
-| `:Pi reset` | Restart the persistent TUI process |
-| `:checkhealth pi_agent` | Run native Neovim diagnostics |
+- **ES:** Si este plugin te suma en tu flujo diario y la comunidad sigue apoyando el proyecto (dejando una estrella ⭐ en GitHub, compartiéndolo y reportando ideas o issues), **voy a estar publicando actualizaciones con mejoras y nuevas funcionalidades cada fin de mes**.
+- **EN:** If this plugin improves your daily Neovim workflow and continues receiving community support (GitHub stars ⭐, feedback, and issues), **new updates, refinements, and features will be released at the end of every month**.
 
-Legacy commands (`:PiAgent`, `:PiAgentToggle`, `:PiAgentModels`,
-`:PiAgentThinking`, `:PiAgentProviders`, `:PiAgentResume`, `:PiAgentStatus`)
-remain available as aliases.
+---
 
-## Keymaps (default prefix `<leader>a`)
-
-| Key | Mode | Action |
-| --- | --- | --- |
-| `<Space>` | n | `󰍜` Quick Action Palette |
-| `C` | n / x | `󰭹` Toggle `pi-(<modelo>)` side chat (`/model`, `/thinking`, `/session`) |
-| `a` | n / x | `󰏫` **At the Cursor**: ask question (virtual answer) or edit/insert code (`u` undo) |
-| `<C-i>` | n / v | `󰏫` **At the Cursor** shortcut (`inline_edit.keymap`) |
-| `t` | n / t | `󰚩` Toggle agent terminal |
-| `i` | n | `󱜙` Toggle inline FIM ghost-text completion |
-| `<M-n>` | n / i | `󰁔` Jump & apply Next Edit Suggestion (NES) |
-| `v` | x | `` Send selection to TUI |
-| `m` | n | `󰘦` Change unified active model |
-| `h` | n | `󰧑` Thinking level |
-| `p` | n | `󰌆` Providers & local models |
-| `r` | n | `󰦛` Resume session |
-| `S` | n | `󰓙` Agent status card |
-| `c` / `s` / `l` | n | Cancel / toggle session / log *(registered only when `pi.nvim` is installed)* |
-
-## Development
+## 🧪 Development & Headless Test Suite
 
 ```sh
 nvim --headless -u NONE -i NONE --cmd "set rtp^=." -c "luafile tests/smoke.lua"
 ```
 
-Project context lives in `CONTEXT.md`; the ODD specification lives in
-`odd/tasks/pi-agent-plugin.md`.
+## 📄 License
+
+[MIT](./LICENSE)
