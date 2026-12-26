@@ -13,6 +13,8 @@ local mcp = require("pi_agent.mcp")
 local icons = require("pi_agent.icons")
 local i18n = require("pi_agent.i18n")
 local ui = require("pi_agent.ui")
+local spinner = require("pi_agent.ui.spinner")
+local typewriter = require("pi_agent.ui.typewriter")
 
 local M = {}
 
@@ -114,11 +116,137 @@ function M.resume_session()
 end
 
 function M.cancel()
-  if agents.has_pi_nvim() then
-    require("pi").cancel()
+  M.abort()
+end
+
+--- Abort any active AI generation, spinner, typewriter animation, FIM request, or chat stream cleanly.
+--- @param opts table|nil `{ flush?: boolean }`
+function M.abort(opts)
+  spinner.stop()
+  if opts and opts.flush then
+    typewriter.flush()
   else
-    ui.notify("Requiere pablopunk/pi.nvim", vim.log.levels.WARN, "cancel")
+    typewriter.abort()
   end
+  inline_edit.cancel(opts)
+  completion.dismiss()
+  nes.dismiss()
+  if chat.is_busy() then
+    chat.stop()
+  end
+  if agents.has_pi_nvim() then
+    pcall(function()
+      require("pi").cancel()
+    end)
+  end
+  ui.echo("cancel", i18n.t("menu_abort"))
+end
+
+--- Capture current visual selection range (`v`..`.` or `'<`..`'>`) without losing line bounds,
+--- exiting Visual mode cleanly so floating pickers can act on the exact selected block.
+--- @param bufnr integer|nil
+--- @return table|nil `{ line1: integer, line2: integer }`
+function M.capture_visual_range(bufnr)
+  bufnr = bufnr or vim.api.nvim_get_current_buf()
+  local mode = vim.fn.mode()
+  if mode == "v" or mode == "V" or mode == "\22" then
+    local v_line = vim.fn.line("v")
+    local c_line = vim.fn.line(".")
+    local l1 = math.min(v_line, c_line)
+    local l2 = math.max(v_line, c_line)
+    vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "nx", false)
+    pcall(vim.api.nvim_buf_set_mark, bufnr, "<", l1, 0, {})
+    pcall(vim.api.nvim_buf_set_mark, bufnr, ">", l2, 2147483647, {})
+    return { line1 = l1, line2 = l2 }
+  end
+  local sel = context.selection_from_marks(bufnr)
+  if sel then
+    return { line1 = sel.start_line, line2 = sel.end_line }
+  end
+  return nil
+end
+
+--- Visual-mode Quick Action Palette preserving active selection range (`'<` and `'>`).
+function M.menu_visual()
+  local bufnr = vim.api.nvim_get_current_buf()
+  local range = M.capture_visual_range(bufnr)
+  if not range then
+    M.menu()
+    return
+  end
+
+  local scope = string.format("L%d-%d", range.line1, range.line2)
+  local items = {
+    {
+      id = "edit_selection",
+      label = i18n.t("key_selection") .. " (" .. scope .. ")",
+      icon = "selection",
+      hint = key_hint("cursor"),
+      hint_hl = "PiAgentKey",
+      run = function()
+        inline_edit.prompt({ range = 2, line1 = range.line1, line2 = range.line2 })
+      end,
+    },
+    {
+      id = "explain_selection",
+      label = i18n.t("key_explain") .. " (" .. scope .. ")",
+      icon = "ask",
+      hint = key_hint("explain"),
+      hint_hl = "PiAgentKey",
+      run = function()
+        inline_edit.explain_selection(range)
+      end,
+    },
+    {
+      id = "refactor_selection",
+      label = i18n.t("key_refactor") .. " (" .. scope .. ")",
+      icon = "edit",
+      hint = key_hint("refactor"),
+      hint_hl = "PiAgentKey",
+      run = function()
+        inline_edit.refactor_selection(range)
+      end,
+    },
+    {
+      id = "chat_selection",
+      label = i18n.t("key_chat") .. " (" .. scope .. ")",
+      icon = "ask",
+      hint = key_hint("chat"),
+      hint_hl = "PiAgentKey",
+      run = function()
+        local sel = context.selection_from_marks(bufnr)
+        chat.open({ selection = sel })
+      end,
+    },
+    {
+      id = "send_tui",
+      label = i18n.t("key_send_tui") .. " (" .. scope .. ")",
+      icon = "terminal",
+      hint = key_hint("send_tui"),
+      hint_hl = "PiAgentKey",
+      run = function()
+        M.send_selection("tui")
+      end,
+    },
+    {
+      id = "cheatsheet",
+      label = i18n.t("menu_cheatsheet"),
+      icon = "keyboard",
+      hint = "?  " .. (key_hint("cheatsheet") or ":Pi keys"),
+      hint_hl = "PiAgentKey",
+      run = M.cheatsheet,
+    },
+  }
+
+  ui.select(items, {
+    title = chat.title() .. " · " .. scope,
+    icon = "selection",
+    extra_keys = { ["?"] = M.cheatsheet },
+  }, function(choice)
+    if choice and choice.run then
+      choice.run()
+    end
+  end)
 end
 
 function M.toggle_session()
@@ -272,6 +400,12 @@ function M.cheatsheet_rows()
       icon = "model",
       label = i18n.t("cs_model_think"),
       value = (key_hint("models") or (p .. "m")) .. " · " .. (key_hint("thinking") or (p .. "h")),
+      value_hl = "PiAgentKey",
+    },
+    {
+      icon = "cancel",
+      label = i18n.t("cs_abort"),
+      value = "<Esc> · " .. (key_hint("abort") or (p .. "x")) .. " · :PiAbort",
       value_hl = "PiAgentKey",
     },
     {
@@ -430,6 +564,7 @@ local subcommands = {
   "menu",
   "chat",
   "cursor",
+  "abort",
   "keys",
   "lang",
   "toggle",
@@ -492,6 +627,8 @@ local function dispatch_pi(cmd)
     end
   elseif sub == "cursor" or sub == "write" or sub == "edit" then
     inline_edit.prompt(rest ~= "" and { args = rest } or nil)
+  elseif sub == "abort" or sub == "stop" or sub == "cancel" then
+    M.abort({ flush = (rest == "flush") })
   elseif sub == "keys" or sub == "cheatsheet" or sub == "help" then
     M.cheatsheet()
   elseif sub == "lang" or sub == "language" or sub == "idioma" then
@@ -620,6 +757,17 @@ function M.setup()
   vim.api.nvim_create_user_command("PiCompleteToggle", function()
     completion.toggle()
   end, { desc = "Toggle Copilot-style inline ghost-text completion" })
+
+  vim.api.nvim_create_user_command("PiAbort", function(cmd)
+    local arg = vim.trim(cmd.args or "")
+    M.abort({ flush = (arg == "flush") })
+  end, {
+    nargs = "?",
+    complete = function()
+      return { "flush" }
+    end,
+    desc = "Abort active AI request/spinner/typewriter cleanly (or `:PiAbort flush` to dump queued text)",
+  })
 end
 
 return M

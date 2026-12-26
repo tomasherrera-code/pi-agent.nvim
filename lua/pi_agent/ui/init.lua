@@ -21,7 +21,7 @@ local readonly_visual_swallow_keys = {
 }
 
 local function protect_readonly_buffer(buf)
-  local nop_opts = { buffer = buf, nowait = true, silent = true }
+  local nop_opts = { buffer = buf, nowait = true, silent = true, desc = "pi-agent: Read-only buffer guard" }
   for _, k in ipairs(readonly_swallow_keys) do
     vim.keymap.set("n", k, "<Nop>", nop_opts)
   end
@@ -252,31 +252,33 @@ function M.select(items, opts, on_choice)
     vim.api.nvim_win_set_cursor(win, { nxt, 1 })
   end
 
-  local map_opts = { buffer = buf, nowait = true, silent = true }
+  local function mopts(desc)
+    return { buffer = buf, nowait = true, silent = true, desc = desc }
+  end
   protect_readonly_buffer(buf)
-  vim.keymap.set("n", "j", function() move(1) end, map_opts)
-  vim.keymap.set("n", "<Down>", function() move(1) end, map_opts)
-  vim.keymap.set("n", "<C-n>", function() move(1) end, map_opts)
-  vim.keymap.set("n", "k", function() move(-1) end, map_opts)
-  vim.keymap.set("n", "<Up>", function() move(-1) end, map_opts)
-  vim.keymap.set("n", "<C-p>", function() move(-1) end, map_opts)
+  vim.keymap.set("n", "j", function() move(1) end, mopts("pi-agent: Next menu item"))
+  vim.keymap.set("n", "<Down>", function() move(1) end, mopts("pi-agent: Next menu item"))
+  vim.keymap.set("n", "<C-n>", function() move(1) end, mopts("pi-agent: Next menu item"))
+  vim.keymap.set("n", "k", function() move(-1) end, mopts("pi-agent: Previous menu item"))
+  vim.keymap.set("n", "<Up>", function() move(-1) end, mopts("pi-agent: Previous menu item"))
+  vim.keymap.set("n", "<C-p>", function() move(-1) end, mopts("pi-agent: Previous menu item"))
   vim.keymap.set("n", "<CR>", function()
     local cur = vim.api.nvim_win_get_cursor(win)[1]
     finish(cur)
-  end, map_opts)
+  end, mopts("pi-agent: Select menu item"))
   vim.keymap.set("n", "<Space>", function()
     local cur = vim.api.nvim_win_get_cursor(win)[1]
     finish(cur)
-  end, map_opts)
-  vim.keymap.set("n", "q", function() finish(nil) end, map_opts)
-  vim.keymap.set("n", "<Esc>", function() finish(nil) end, map_opts)
-  vim.keymap.set("n", "<C-c>", function() finish(nil) end, map_opts)
+  end, mopts("pi-agent: Select menu item"))
+  vim.keymap.set("n", "q", function() finish(nil) end, mopts("pi-agent: Close menu"))
+  vim.keymap.set("n", "<Esc>", function() finish(nil) end, mopts("pi-agent: Close menu"))
+  vim.keymap.set("n", "<C-c>", function() finish(nil) end, mopts("pi-agent: Close menu"))
 
   if #lines <= 9 then
     for i = 1, #lines do
       vim.keymap.set("n", tostring(i), function()
         finish(i)
-      end, map_opts)
+      end, mopts("pi-agent: Select item " .. tostring(i)))
     end
   end
 
@@ -293,7 +295,7 @@ function M.select(items, opts, on_choice)
         pcall(vim.api.nvim_set_current_win, prev_win)
       end
       vim.schedule(handler)
-    end, map_opts)
+    end, mopts("pi-agent: Menu shortcut " .. tostring(k)))
   end
 end
 
@@ -387,10 +389,10 @@ function M.card(rows, opts)
     end
   end
 
-  local map_opts = { buffer = buf, nowait = true, silent = true }
+  local card_close_opts = { buffer = buf, nowait = true, silent = true, desc = "pi-agent: Close card" }
   protect_readonly_buffer(buf)
   for _, k in ipairs({ "q", "<Esc>", "<CR>", "<Space>", "<C-c>" }) do
-    vim.keymap.set("n", k, close, map_opts)
+    vim.keymap.set("n", k, close, card_close_opts)
   end
   vim.api.nvim_create_autocmd("BufLeave", {
     buffer = buf,

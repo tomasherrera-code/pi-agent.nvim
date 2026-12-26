@@ -101,7 +101,7 @@ function M.render(bufnr, row, col, text)
   }
 
   if first ~= "" then
-    opts.virt_text = { { first, "PiAgentGhostText" } }
+    opts.virt_text = { { first, "PiGhostText" } }
     opts.virt_text_pos = "inline"
   end
 
@@ -110,9 +110,9 @@ function M.render(bufnr, row, col, text)
     for i = 2, #parts do
       local line_txt = parts[i]
       if line_txt == "" then
-        table.insert(vlines, { { " ", "PiAgentGhostText" } })
+        table.insert(vlines, { { " ", "PiGhostText" } })
       else
-        table.insert(vlines, { { line_txt, "PiAgentGhostText" } })
+        table.insert(vlines, { { line_txt, "PiGhostText" } })
       end
     end
     opts.virt_lines = vlines

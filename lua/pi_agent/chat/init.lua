@@ -861,10 +861,12 @@ local function move_popup(delta)
 end
 
 local function bind_chat_buffers()
-  local t_opts = { buffer = state.tbuf, nowait = true, silent = true }
-  vim.keymap.set("n", "q", function() M.close() end, t_opts)
-  vim.keymap.set("n", "<C-c>", function() M.stop() end, t_opts)
-  vim.keymap.set("n", "C", function() M.reset() end, t_opts)
+  local function topts(desc)
+    return { buffer = state.tbuf, nowait = true, silent = true, desc = desc }
+  end
+  vim.keymap.set("n", "q", function() M.close() end, topts("pi-agent: Close side chat"))
+  vim.keymap.set("n", "<C-c>", function() M.stop() end, topts("pi-agent: Stop chat generation"))
+  vim.keymap.set("n", "C", function() M.reset() end, topts("pi-agent: Clear chat conversation"))
 
   -- Redirect insert-entry keys from read-only transcript straight into composer (prevents E21!).
   local function focus_composer_insert()
@@ -876,18 +878,21 @@ local function bind_chat_buffers()
     end
   end
   for _, k in ipairs({ "i", "I", "a", "A", "o", "O" }) do
-    vim.keymap.set("n", k, focus_composer_insert, t_opts)
+    vim.keymap.set("n", k, focus_composer_insert, topts("pi-agent: Focus chat message input"))
   end
   -- Swallow mutating normal/visual keys on read-only transcript so stray keys never raise E21
   -- (while keeping y/Y yank, motions, and / search completely native).
+  local guard_opts = topts("pi-agent: Read-only transcript guard")
   for _, k in ipairs({ "c", "s", "S", "r", "R", "x", "X", "<Del>", "d", "D", "u", "U", "<C-r>", "p", "P", "J", "~", "=", ">", "<", "." }) do
-    vim.keymap.set("n", k, "<Nop>", t_opts)
+    vim.keymap.set("n", k, "<Nop>", guard_opts)
   end
   for _, k in ipairs({ "c", "C", "s", "S", "r", "R", "x", "X", "<Del>", "d", "D", "u", "U", "p", "P", "J", "~", "=", ">", "<" }) do
-    vim.keymap.set("x", k, "<Nop>", t_opts)
+    vim.keymap.set("x", k, "<Nop>", guard_opts)
   end
 
-  local i_opts = { buffer = state.ibuf, nowait = true, silent = true }
+  local function iopts(desc)
+    return { buffer = state.ibuf, nowait = true, silent = true, desc = desc }
+  end
   vim.keymap.set({ "n", "i" }, "<CR>", function()
     if M.is_slash_popup_open() then
       accept_popup_selection()
@@ -897,7 +902,7 @@ local function bind_chat_buffers()
       vim.cmd("stopinsert")
     end
     M.send()
-  end, i_opts)
+  end, iopts("pi-agent: Send chat message or accept autocomplete"))
 
   for _, k in ipairs({ "<Tab>", "<Down>", "<C-n>" }) do
     vim.keymap.set("i", k, function()
@@ -906,7 +911,7 @@ local function bind_chat_buffers()
         return ""
       end
       return vim.api.nvim_replace_termcodes(k, true, true, true)
-    end, { buffer = state.ibuf, expr = true, replace_keycodes = false, silent = true })
+    end, { buffer = state.ibuf, expr = true, replace_keycodes = false, silent = true, desc = "pi-agent: Next slash/mention item" })
   end
 
   for _, k in ipairs({ "<S-Tab>", "<Up>", "<C-p>" }) do
@@ -916,7 +921,7 @@ local function bind_chat_buffers()
         return ""
       end
       return vim.api.nvim_replace_termcodes(k, true, true, true)
-    end, { buffer = state.ibuf, expr = true, replace_keycodes = false, silent = true })
+    end, { buffer = state.ibuf, expr = true, replace_keycodes = false, silent = true, desc = "pi-agent: Previous slash/mention item" })
   end
 
   vim.keymap.set("i", "<Esc>", function()
@@ -925,12 +930,12 @@ local function bind_chat_buffers()
       return ""
     end
     return vim.api.nvim_replace_termcodes("<Esc>", true, true, true)
-  end, { buffer = state.ibuf, expr = true, replace_keycodes = false, silent = true })
+  end, { buffer = state.ibuf, expr = true, replace_keycodes = false, silent = true, desc = "pi-agent: Close autocomplete popup or exit Insert" })
 
-  vim.keymap.set("i", "<C-j>", "<CR>", { buffer = state.ibuf, nowait = true })
-  vim.keymap.set({ "n", "i" }, "<C-s>", function() M.send() end, i_opts)
-  vim.keymap.set({ "n", "i" }, "<C-c>", function() M.stop() end, i_opts)
-  vim.keymap.set("n", "q", function() M.close() end, i_opts)
+  vim.keymap.set("i", "<C-j>", "<CR>", { buffer = state.ibuf, nowait = true, desc = "pi-agent: Insert newline in chat message" })
+  vim.keymap.set({ "n", "i" }, "<C-s>", function() M.send() end, iopts("pi-agent: Send chat message"))
+  vim.keymap.set({ "n", "i" }, "<C-c>", function() M.stop() end, iopts("pi-agent: Stop chat generation"))
+  vim.keymap.set("n", "q", function() M.close() end, iopts("pi-agent: Close side chat"))
 end
 
 local function warm_resolved_model()

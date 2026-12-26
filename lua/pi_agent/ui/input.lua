@@ -157,14 +157,16 @@ function M.prompt(opts, on_submit)
     end
   end
 
-  local map_opts = { buffer = buf, nowait = true, silent = true }
-  vim.keymap.set({ "i", "n" }, "<CR>", submit, map_opts)
-  vim.keymap.set("i", "<C-j>", "<CR>", { buffer = buf, nowait = true })
-  vim.keymap.set({ "i", "n" }, "<C-p>", function() cycle_history(-1) end, map_opts)
-  vim.keymap.set({ "i", "n" }, "<C-n>", function() cycle_history(1) end, map_opts)
-  vim.keymap.set({ "i", "n" }, "<C-c>", close_win, map_opts)
-  vim.keymap.set("n", "<Esc>", close_win, map_opts)
-  vim.keymap.set("n", "q", close_win, map_opts)
+  local function mopts(desc)
+    return { buffer = buf, nowait = true, silent = true, desc = desc }
+  end
+  vim.keymap.set({ "i", "n" }, "<CR>", submit, mopts("pi-agent: Submit prompt"))
+  vim.keymap.set("i", "<C-j>", "<CR>", mopts("pi-agent: Insert newline"))
+  vim.keymap.set({ "i", "n" }, "<C-p>", function() cycle_history(-1) end, mopts("pi-agent: Previous prompt history"))
+  vim.keymap.set({ "i", "n" }, "<C-n>", function() cycle_history(1) end, mopts("pi-agent: Next prompt history"))
+  vim.keymap.set({ "i", "n" }, "<C-c>", close_win, mopts("pi-agent: Cancel prompt"))
+  vim.keymap.set("n", "<Esc>", close_win, mopts("pi-agent: Close prompt"))
+  vim.keymap.set("n", "q", close_win, mopts("pi-agent: Close prompt"))
 
   vim.cmd("startinsert")
 end

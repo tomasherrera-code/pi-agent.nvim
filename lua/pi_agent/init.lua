@@ -56,4 +56,8 @@ function M.status()
   require("pi_agent.commands").status()
 end
 
+function M.abort(opts)
+  require("pi_agent.commands").abort(opts)
+end
+
 return M

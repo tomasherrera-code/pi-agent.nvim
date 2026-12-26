@@ -69,7 +69,45 @@ M.defaults = {
       },
     },
   },
-  -- Phase 1: Copilot-style Inline FIM Ghost-Text Autocompletion.
+  -- Phase 1 / Phase 5: Copilot-style Inline FIM Ghost-Text Autocompletion.
+  -- Configurable either via `opts.ghost_text` (concise form) or `opts.completion` (advanced form).
+  ---@class PiAgentGhostTextConfig
+  ---@field enabled? boolean Enable background inline ghost-text predictions (default: true)
+  ---@field debounce_ms? integer TextChangedI debounce interval in milliseconds (default: 400)
+  ---@field keymap_accept? string|false Insert-mode expr keymap to accept active ghost text (default: "<Tab>")
+  ghost_text = {
+    enabled = true,
+    debounce_ms = 400,
+    keymap_accept = "<Tab>",
+  },
+  -- Cursor & visual-selection virtual-text loading indicator (`lua/pi_agent/ui/spinner.lua`).
+  ---@class PiAgentSpinnerConfig
+  ---@field enabled? boolean Show animated virtual-text spinner while waiting for first token (default: true)
+  ---@field interval_ms? integer Frame rotation interval in milliseconds, 80-100ms recommended (default: 90)
+  ---@field frames? string[] Custom spinner frames
+  ---@field hl_group? string Highlight group for spinner virtual text (default: "PiAgentSpinner")
+  ---@field text? string|nil Custom label override; nil uses active i18n ("Pensando..." / "Thinking...")
+  spinner = {
+    enabled = true,
+    interval_ms = 90,
+    frames = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" },
+    hl_group = "PiAgentSpinner",
+    text = nil,
+  },
+  -- Progressive buffer streaming animation (`lua/pi_agent/ui/typewriter.lua`).
+  ---@class PiAgentAnimationConfig
+  ---@field enabled? boolean Enable smooth typewriter character streaming in code buffers (default: true)
+  ---@field tick_ms? integer High-frequency timer interval in ms, 10-15ms recommended (default: 12)
+  ---@field speed? integer|"slow"|"normal"|"fast" UTF-8 characters inserted per tick (default: 2)
+  ---@field follow_cursor? boolean Smoothly move cursor along typed lines when window is visible (default: true)
+  ---@field hl_group? string Temporary highlight on the line currently being typed (default: "PiAgentTypewriterLine")
+  animation = {
+    enabled = true,
+    tick_ms = 12,
+    speed = 2,
+    follow_cursor = true,
+    hl_group = "PiAgentTypewriterLine",
+  },
   completion = {
     enabled = true,
     auto_trigger = true,
@@ -173,12 +211,17 @@ M.defaults = {
   keys = {
     enabled = true,
     prefix = "<leader>a",
+    -- Register group header ("Pi Agent") in Normal & Visual modes when which-key.nvim is installed.
+    which_key = true,
     show_unavailable = false,
     mappings = {
       menu = "<Space>",
       chat = "C",
       cursor = "a",
+      explain = "e",
+      refactor = "f",
       send_tui = "v",
+      abort = "x",
       toggle = "t",
       complete = "i",
       resume = "r",
@@ -216,7 +259,39 @@ local function deep_extend(dst, src)
 end
 
 function M.setup(opts)
+  opts = opts or {}
   M.current = deep_extend(vim.deepcopy(M.defaults), opts)
+
+  -- Harmonize `opts.ghost_text` <-> `opts.completion` so users can configure either cleanly.
+  if type(opts.ghost_text) == "table" then
+    if opts.ghost_text.enabled ~= nil then
+      M.current.completion.enabled = opts.ghost_text.enabled
+    end
+    if opts.ghost_text.debounce_ms ~= nil then
+      M.current.completion.debounce_ms = opts.ghost_text.debounce_ms
+    end
+    if opts.ghost_text.keymap_accept ~= nil then
+      M.current.completion.keymap.accept = opts.ghost_text.keymap_accept
+      M.current.ghost_text._user_accept = true
+    end
+  end
+  if type(opts.completion) == "table" then
+    if opts.completion.enabled ~= nil and (not opts.ghost_text or opts.ghost_text.enabled == nil) then
+      M.current.ghost_text.enabled = opts.completion.enabled
+    end
+    if opts.completion.debounce_ms ~= nil then
+      M.current.completion._user_debounce = true
+      if not opts.ghost_text or opts.ghost_text.debounce_ms == nil then
+        M.current.ghost_text.debounce_ms = opts.completion.debounce_ms
+      end
+    end
+    if type(opts.completion.keymap) == "table" and opts.completion.keymap.accept ~= nil then
+      if not opts.ghost_text or opts.ghost_text.keymap_accept == nil then
+        M.current.ghost_text.keymap_accept = opts.completion.keymap.accept
+      end
+    end
+  end
+
   return M.current
 end
 

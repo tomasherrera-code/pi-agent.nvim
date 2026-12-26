@@ -12,17 +12,21 @@ with pi/gentle-shell inside Neovim: persistent floating TUI sessions, native
 buffer & visual-selection context, cached model/thinking/provider pickers with
 matched semantic icons — adapting to whatever agent backends are installed.
 
-## Current state (2026-12-25)
+## Current state (2026-12-26)
 
-Working v0.5 (All 4 Phases + Unified "At the Cursor" + `pi-(<modelo>)` Side Chat on `feat/copilot-ai-suite`):
-1. **Phase 1 — Inline FIM Ghost-Text Completion** (`completion/init.lua`, `ui/ghost.lua`, `context/fim.lua`, `api/sse.lua`)
-2. **Unified "At the Cursor" AI (`inline_edit.lua` — `<leader>aa`, `<C-i>`, `:InlineEdit`, `:Pi cursor`)**:
-   - Questions (`<<ANSWER>>`) render streamed virtual lines below the cursor line **without modifying the file** (`q` / `<Esc>` dismisses).
-   - Code additions (`<<INSERT>>`) and edits (`<<REPLACE>>`) stream directly into the buffer **unsaved** with single-step native `u` undo (`undolevels` + `undojoin`) and temporary `line_hl_group`.
-3. **Phase 2 — Next Edit Suggestions (NES)** (`nes/init.lua` — `TextChanged`/`BufWritePost` edit deltas, margin sign + EOL preview, `<M-n>` jump-and-apply)
-4. **Phase 3 — `pi-(<modelo>)` Side Chat & Autonomous Agent Loop** (`chat/init.lua` + `agent/{loop,tools,diff,mentions}.lua` — dynamic `pi-(<modelo>)` title, `/model`, `/thinking` (`/thiking`), `/session` persisted chat sessions, automatic floating `/` and `@` autocomplete popup, live green/red buffer hunk diffs + `:AgentAccept`/`:AgentReject`)
-5. **Phase 4 — Unified Single-Model State, Project Rules & `stdio` MCP Client** (`api/init.lua`, `context/rules.lua`, `mcp/init.lua`; redundant multi-model router, `ask_buffer`, and `continue_last_session` pruned per live user testing).
-All 19 deterministic headless integration tests in `tests/smoke.lua` pass (`SMOKE OK`).
+Working v0.7 (4-Phase Editor UX/UI Polish + 10-Language i18n + Copilot AI Suite on `main`):
+1. **Phase 2 UX — Visual & Normal Keymap Discoverability (`keys.lua`, `commands.lua`)**:
+   - Every `vim.keymap.set` across the plugin carries an explicit `desc`.
+   - Rich Visual-mode (`mode = { "v", "x" }`) selection actions (`<prefix><Space>` Selection Menu, `<prefix>a` Edit/Ask, `<prefix>e` Explain, `<prefix>f` Refactor, `<prefix>C` Side Chat, `<prefix>v` Send to TUI, `<prefix>x` Abort, `<prefix>?` Cheatsheet) preserve `'<` and `'>`.
+   - Optional `which-key.nvim` group registration (`group = "Pi Agent"`, `mode = { "n", "v", "x" }`) calls v3 `wk.add` first (zero deprecation warnings) with v2 `wk.register` fallback.
+2. **Phase 3 UX — Animated Cursor/Selection Spinner (`ui/spinner.lua`)**:
+   - Dedicated `pi_agent_spinner` namespace + `virt_text` rotating every `90ms` (`vim.uv.new_timer()` + `vim.schedule`), strictly cleaned up on first token, error/timeout, `:PiAbort`, or `BufDelete`/`BufWipeout`.
+3. **Phase 4 UX — Progressive UTF-8 Typewriter Engine (`ui/typewriter.lua`, `inline_edit.lua`)**:
+   - `12ms` timer inserting `1-3` UTF-8 characters per tick (`opts.animation.speed`) via `nvim_buf_set_text` inside a single `u` undo block (`undojoin`), smooth cursor follow (buffer-switch safe), active-line `PiAgentTypewriterLine` highlight, `<Esc>` instant flush, and `:PiAbort` safe cancellation.
+4. **Phase 5 UX — Standalone Inline Ghost-Text Module (`completion/ghost_text.lua`, `ui/ghost.lua`)**:
+   - Configurable via `opts.ghost_text = { enabled = true, debounce_ms = 400, keymap_accept = "<Tab>" }` (harmonized with `opts.completion`), `PiGhostText` dim italic inline `virt_text` + `virt_lines`, smart `expr = true` `<Tab>` accept/fallback, and immediate cleanup on `CursorMovedI` / `InsertLeave` / `BufLeave`.
+5. **NES, `pi-(<modelo>)` Side Chat, Live Diff Hunks, MCP & 10-Language i18n** (`nes/init.lua`, `chat/init.lua`, `agent/*`, `mcp/init.lua`, `i18n.lua`).
+All 24 deterministic headless integration tests in `tests/smoke.lua` pass (`SMOKE OK`), plus live NvChad verification (`LIVE_NVCHAD_UX_OK WK_NOTIFS=0`).
 
 ## Architecture
 
@@ -268,6 +272,14 @@ odd/tasks/copilot-ai-suite.md -- 4-phase ODD roadmap (T1 done, T2 blocked awaiti
   matching each option, and a functional, comfortable experience.
   Files: `lua/pi_agent/{config,icons,theme,ui,input,context,terminal,agents,state,providers,commands,keys,health,init}.lua`,
   `tests/smoke.lua`, `README.md`, `doc/pi-agent.txt`, `odd/tasks/pi-agent-plugin.md`, this file.
+- **2026-12-26 — v0.7 4-Phase Editor UX/UI Polish (Visual Keymaps, Spinner, Typewriter & Ghost Text).**
+  Added `lua/pi_agent/ui/spinner.lua` (`pi_agent_spinner` extmark + 90ms timer + strict cleanup),
+  `lua/pi_agent/ui/typewriter.lua` (UTF-8-safe 12ms `nvim_buf_set_text` queue, cursor tracking,
+  active-line highlight, `<Esc>` instant flush, `:PiAbort` safe abort, single-step `u` undo),
+  `lua/pi_agent/completion/ghost_text.lua` (`opts.ghost_text`, `PiGhostText` dim italic, 400ms
+  `TextChangedI` debounce, smart `expr = true` `<Tab>`), complete `desc` coverage across all
+  `vim.keymap.set`, Visual-mode (`v`/`x`) selection actions preserving `'<`/`'>`, and v3-safe
+  `which-key` group registration (`wk.add` primary, `WK_NOTIFS=0`). Verified 24/24 `SMOKE OK`.
 - **2026-06-12 — which-key warning: diagnosed, explicit group registration removed.**
   Removed explicit which-key `register`/`add` group header from `keys.lua` so
   which-key auto-discovers `"pi-agent: ..."` descriptions cleanly. Files:

@@ -6,10 +6,12 @@
 
 ## ✨ Key Features
 
-- **󱜙 Inline Ghost-Text Completion (FIM)** — Streaming Server-Sent Events (`curl` + `vim.system`) rendered via `nvim_buf_set_extmark` (`virt_text` + `virt_lines`), `vim.uv` debouncing, instant `:kill()` cancellation, `0ms` type-through shifting, full `<Tab>` accept (lazy-load safe with `nvim-cmp` and `blink.cmp`), `<C-Right>` word-by-word accept, `<M-Right>` line accept, and `<C-e>` dismiss.
-- **󰏫 Unified "At the Cursor" AI (`<leader>aa` / `<C-i>`)** — Invoke the AI directly where your cursor sits:
+- **󱜙 Inline Ghost-Text Completion — FIM (`lua/pi_agent/completion/ghost_text.lua`)** — Background `TextChangedI` predictions with strict `vim.uv` debouncing (`opts.ghost_text.debounce_ms = 400`), instant `:kill()` cancellation and cleanup on `CursorMovedI` / `InsertLeave` / `BufLeave`, `0ms` type-through shifting, `PiGhostText` dim italic inline `virt_text` + `virt_lines`, smart `expr = true` `<Tab>` accept (delegating cleanly to `nvim-cmp`, `blink.cmp`, or literal `<Tab>`), `<C-Right>` word accept, `<M-Right>` line accept, and `<C-e>` dismiss.
+- **󰏫 Unified "At the Cursor" AI + Animated Spinner & Typewriter Streaming (`<leader>aa` / `<C-i>`)** — Invoke the AI directly on your cursor line or Visual selection:
+  - **Animated Cursor/Selection Spinner (`ui/spinner.lua`)**: immediately shows a non-blocking `⠋ Pensando...` / `⠋ Thinking...` `virt_text` indicator on the cursor line (or end of selected block), auto-clearing the instant the first response chunk arrives, errors, or aborts.
   - **Ask a question**: the answer streams as clean virtual lines **directly below your cursor line without modifying the file** (`q` or `<Esc>` dismisses).
-  - **Request new code or edits**: streams pure code **directly into your buffer unsaved**, grouped into a single native **`u` (Undo)** step (`undojoin`) so you can review or revert instantly.
+  - **Typewriter Buffer Streaming (`ui/typewriter.lua`)**: code generations and edits flow smoothly character-by-character (`10-15ms` UTF-8-safe timer, configurable via `opts.animation.speed`) with cursor tracking, active-line highlight, **`<Esc>` instant flush**, **`:PiAbort` clean cancellation**, and single-step native **`u` (Undo)** (`undojoin`).
+- **󰒅 Full Visual-Mode (`v` / `x`) Discoverability & `which-key` Group** — Select any block of code and press your prefix (`<leader>a` by default, configurable e.g. `<leader>p`): `which-key.nvim` (v3 & v2) immediately displays the **"Pi Agent"** group and all visual selection actions (Selection Quick Menu, Edit/Ask, Explain, Refactor, Side Chat, Send to TUI, Abort, Cheatsheet) while preserving `'<` and `'>`.
 - **󰁔 Next Edit Suggestions — NES (`<M-n>`)** — Tracks recent buffer edits (`TextChanged` / `BufWritePost`), predicts the next logical change elsewhere in the file (imports, call sites, types) with a subtle margin sign + preview, and jumps & applies atomically on `<M-n>`.
 - **󰭹 Side-by-Side `pi-(model)` Chat & Autonomous Agent (`<leader>aC` / `:PiChat`)** — Vertical split beside your open code dynamically titled after your active model (`pi-(gemini-2.5-flash)`, `pi-(kimi-k3.1-pro)`, etc.):
   - **Automatic `/` floating autocomplete**: type `/` to pick `/model`, `/thinking`, `/session` (create or resume persisted chat threads), `/lang`, or `/clear`.
@@ -104,17 +106,22 @@ Press **`<leader>a<Space>`** (or run **`:Pi`**) to open the **Quick Menu**, then
 
 | Shortcut | Mode | Action |
 | --- | --- | --- |
-| `<leader>a<Space>` / `:Pi` | `n` | `󰍜` Open Quick Menu (includes Cheatsheet & Language Switcher) |
-| `<leader>aC` / `:PiChat` | `n`, `x` | `󰭹` Toggle **`pi-(model)`** side-by-side chat beside your code |
-| `<leader>aa` / `<C-i>` / `:InlineEdit` | `n`, `v` | `󰏫` **At the Cursor**: virtual answer below line OR unsaved edit (`u` undo) |
-| `<Tab>` / `<C-Right>` / `<C-e>` | `i` | `󱜙` Accept full ghost text / next word / dismiss |
+| `<leader>a<Space>` / `:Pi` | `n`, `v`, `x` | `󰍜` Open Quick Menu (in Visual mode: Selection Actions Menu preserving `'<`/`'>`) |
+| `<leader>aC` / `:PiChat` | `n`, `v`, `x` | `󰭹` Toggle **`pi-(model)`** side-by-side chat (attaches visual selection in `v`/`x`) |
+| `<leader>aa` / `<C-i>` / `:InlineEdit` | `n`, `v`, `x` | `󰏫` **At the Cursor**: spinner + virtual answer OR typewriter edit (`u` undo) |
+| `<leader>ae` | `v`, `x` | `󰭹` Explain selected block as non-mutating virtual lines below selection |
+| `<leader>af` | `v`, `x` | `󰏫` Refactor selected block in-place with typewriter animation (`u` undo) |
+| `<leader>av` | `v`, `x` | `󰆍` Send visual selection + prompt to floating agent TUI |
+| `<Esc>` (during typewriter) | `n` | `󰁔` Instant jump: flush all remaining queued typewriter text immediately |
+| `<leader>ax` / `:PiAbort` | `n`, `v`, `x` | `󰜺` Abort active request, spinner, or typewriter cleanly (`:PiAbort flush` to dump) |
+| `<Tab>` / `<C-Right>` / `<C-e>` | `i` | `󱜙` Smart `expr` accept ghost text (or fallback `<Tab>`) / next word / dismiss |
 | `<M-n>` / `:Pi nes` | `n`, `i` | `󰁔` Jump & apply Next Edit Suggestion (NES) |
 | `ga` / `gr` | `n` | `✓` Accept / `󰜺` Reject green/red agent diff hunk under cursor |
 | `<leader>at` / `:Pi toggle` | `n`, `t` | `󰚩` Toggle persistent floating agent TUI |
 | `<leader>ai` / `:Pi complete` | `n` | `󱜙` Toggle inline FIM ghost-text completion |
 | `<leader>am` / `<leader>ah` | `n` | `󰘦` Change unified model / `󰧑` Thinking level |
 | `<leader>ap` / `:Pi providers` | `n` | `󰌆` OAuth/API-key auth, 2-step Ollama/LM Studio setup, `models.json` |
-| `<leader>a?` / `:Pi keys` | `n` | `󰌌` Open Keyboard Cheatsheet |
+| `<leader>a?` / `:Pi keys` | `n`, `v`, `x` | `󰌌` Open Keyboard Cheatsheet |
 | `<leader>aL` / `:Pi lang` | `n` | `󰗊` Switch UI language (`auto`, `en`, `es`, `pt`, `zh`, `ja`, `ko`, `fr`, `de`, `it`, `ru`) |
 | `<leader>aS` / `:Pi status` | `n` | `󰓙` Floating status card |
 
@@ -141,6 +148,29 @@ require("pi_agent").setup({
     icons = true,
     picker = "float", -- "float" | "system"
     border = "rounded",
+  },
+  ghost_text = {
+    enabled = true,
+    debounce_ms = 400,      -- TextChangedI debounce (ms)
+    keymap_accept = "<Tab>", -- Insert-mode expr keymap (yields to cmp/blink/Tab when inactive)
+  },
+  spinner = {
+    enabled = true,
+    interval_ms = 90,       -- 80-100ms Braille spinner frame rotation
+    hl_group = "PiAgentSpinner",
+    text = nil,             -- nil uses active i18n ("Pensando..." / "Thinking...")
+  },
+  animation = {
+    enabled = true,
+    tick_ms = 12,           -- 10-15ms typewriter tick interval
+    speed = 2,              -- 1-3 UTF-8 chars per tick (or "slow" | "normal" | "fast")
+    follow_cursor = true,
+    hl_group = "PiAgentTypewriterLine",
+  },
+  keys = {
+    enabled = true,
+    prefix = "<leader>a",   -- Set e.g. "<leader>p" if preferred; registers "Pi Agent" in which-key (n & v)
+    which_key = true,
   },
   completion = {
     enabled = true,

@@ -1115,6 +1115,218 @@ check("t6_e21_guard_cheatsheet_and_i18n_e2e", function()
   chat.close()
 end)
 
+-- 21. Phase 2 UX: All Normal & Visual keymaps carry descriptive `desc`, rich Visual sub-shortcuts
+--     preserve selection range, and optional which-key integration registers "Pi Agent" in n & v.
+check("phase2_visual_keymaps_and_which_key", function()
+  local keys = require("pi_agent.keys")
+  local cmds = vim.api.nvim_get_commands({ builtin = false })
+  assert(cmds.PiAbort, "missing :PiAbort command")
+
+  local x_maps = {}
+  for _, m in ipairs(vim.api.nvim_get_keymap("x")) do
+    x_maps[m.lhs] = m.desc or ""
+  end
+  for _, lhs in ipairs({ " a ", " aa", " ae", " af", " aC", " av", " ax", " a?" }) do
+    assert(x_maps[lhs] and x_maps[lhs] ~= "", "missing visual keymap or desc for '" .. lhs .. "'")
+  end
+
+  local n_maps = {}
+  for _, m in ipairs(vim.api.nvim_get_keymap("n")) do
+    n_maps[m.lhs] = m.desc or ""
+  end
+  assert(n_maps[" ax"] and n_maps[" ax"] ~= "", "missing normal abort keymap ' ax'")
+
+  -- Verify optional which-key v3 `add` integration registers group in both Normal and Visual modes.
+  local recorded_specs = nil
+  local prev_wk = package.loaded["which-key"]
+  package.loaded["which-key"] = {
+    add = function(spec)
+      recorded_specs = spec
+    end,
+  }
+  keys.setup()
+  package.loaded["which-key"] = prev_wk
+  assert(type(recorded_specs) == "table" and #recorded_specs >= 1, "which-key.add was not called with group spec")
+  local found_n, found_v = false, false
+  for _, entry in ipairs(recorded_specs) do
+    if entry.group and entry.group:find("Pi", 1, true) then
+      local modes = type(entry.mode) == "table" and entry.mode or { entry.mode or "n" }
+      for _, md in ipairs(modes) do
+        if md == "n" then found_n = true end
+        if md == "v" or md == "x" then found_v = true end
+      end
+    end
+  end
+  assert(found_n and found_v, "which-key group 'Pi Agent' must be registered for both Normal and Visual modes")
+end)
+
+-- 22. Phase 3 UX: Animated cursor/selection loading spinner (`lua/pi_agent/ui/spinner.lua`)
+--     with `pi_agent_spinner` extmarks, 80-100ms frame rotation, and strict cleanup on stop & buffer wipe.
+check("phase3_cursor_spinner_lifecycle", function()
+  local spinner = require("pi_agent.ui.spinner")
+  local buf = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "line 1", "line 2", "line 3" })
+
+  spinner.start(buf, 3, { interval_ms = 80, text = "Pensando..." })
+  assert(spinner.is_active() == true, "spinner should be active after start()")
+
+  local marks1 = vim.api.nvim_buf_get_extmarks(buf, spinner.namespace(), 0, -1, { details = true })
+  assert(#marks1 == 1 and marks1[1][2] == 2, "spinner extmark must sit on 0-indexed row 2 (line 3)")
+  local vt1 = marks1[1][4].virt_text[1][1]
+  assert(vt1:find("Pensando...", 1, true), "spinner virt_text missing label: " .. tostring(vt1))
+
+  local rotated = vim.wait(350, function()
+    local m = vim.api.nvim_buf_get_extmarks(buf, spinner.namespace(), 0, -1, { details = true })
+    return #m == 1 and m[1][4].virt_text[1][1] ~= vt1
+  end, 25)
+  assert(rotated, "spinner frame did not rotate within 350ms")
+
+  spinner.stop()
+  assert(spinner.is_active() == false, "spinner should be inactive after stop()")
+  local marks_cleared = vim.api.nvim_buf_get_extmarks(buf, spinner.namespace(), 0, -1, {})
+  assert(#marks_cleared == 0, "spinner extmark namespace must be completely cleared on stop()")
+
+  -- Buffer wipeout must automatically stop timer without leaking handles.
+  spinner.start(buf, 2, { interval_ms = 80 })
+  assert(spinner.is_active() == true, "spinner failed second start")
+  vim.api.nvim_buf_delete(buf, { force = true })
+  assert(spinner.is_active() == false, "spinner must auto-stop when target buffer is closed/wiped")
+end)
+
+-- 23. Phase 4 UX: Progressive UTF-8 typewriter (`lua/pi_agent/ui/typewriter.lua`) with
+--     `nvim_buf_set_text`, active-line highlight, buffer-switch safety, `<Esc>` instant flush,
+--     `:PiAbort` clean cancellation, and single-step native `u` undo.
+check("phase4_typewriter_streaming_flush_and_abort", function()
+  local typewriter = require("pi_agent.ui.typewriter")
+  local cfg = require("pi_agent.config").current
+  local orig_speed = cfg.animation.speed
+  local orig_tick = cfg.animation.tick_ms
+
+  local buf = vim.api.nvim_create_buf(true, false)
+  local other_buf = vim.api.nvim_create_buf(true, false)
+  local orig_lines = { "-- top", "local old = 1", "-- bottom" }
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, orig_lines)
+  vim.api.nvim_set_current_buf(buf)
+  local win = vim.api.nvim_get_current_win()
+
+  cfg.animation.tick_ms = 10
+  cfg.animation.speed = 2
+
+  local completed = false
+  local sess = typewriter.start({
+    bufnr = buf,
+    winid = win,
+    start_row0 = 1,
+    end_row0 = 2,
+    on_complete = function()
+      completed = true
+    end,
+  })
+  sess:push("local msg = 'áéíóú'\n")
+  sess:push("return msg")
+  sess:finish()
+
+  assert(typewriter.is_active() == true, "typewriter should be actively animating queued chars")
+  -- Switch current window to `other_buf` mid-animation to prove zero buffer-switch errors!
+  vim.api.nvim_win_set_buf(win, other_buf)
+  local ok_done = vim.wait(1500, function()
+    return completed and not typewriter.is_active()
+  end, 15)
+  vim.api.nvim_win_set_buf(win, buf)
+  assert(ok_done, "typewriter did not finish progressive typing after buffer switch")
+
+  local typed_lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  assert(typed_lines[1] == "-- top", "top line corrupted")
+  assert(typed_lines[2] == "local msg = 'áéíóú'", "UTF-8 line 2 mismatch: " .. tostring(typed_lines[2]))
+  assert(typed_lines[3] == "return msg", "line 3 mismatch: " .. tostring(typed_lines[3]))
+  assert(typed_lines[4] == "-- bottom", "bottom line corrupted")
+
+  local tw_marks = vim.api.nvim_buf_get_extmarks(buf, typewriter.namespace(), 0, -1, {})
+  assert(#tw_marks == 0, "typewriter active-line highlight must be cleared on completion")
+
+  -- Single `u` undo must revert the entire multi-tick typewriter insertion atomically!
+  vim.cmd("silent undo")
+  assert(vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), orig_lines), "single undo failed after typewriter")
+
+  -- Instant `<Esc>` flush test: long string dumped immediately without waiting for ticks.
+  cfg.animation.tick_ms = 25
+  cfg.animation.speed = 1
+  local long_code = "local fast_flush = '" .. string.rep("abcdefghij", 8) .. "'"
+  local s2 = typewriter.start({ bufnr = buf, winid = win, start_row0 = 1, end_row0 = 2 })
+  s2:push(long_code)
+  s2:finish()
+  assert(typewriter.is_active() == true, "s2 should be active before flush")
+  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "mx", false)
+  assert(typewriter.is_active() == false, "<Esc> must immediately flush & finish active typewriter")
+  assert(vim.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == long_code, "<Esc> flush did not dump full remaining queue")
+
+  -- `:PiAbort` cancellation test mid-animation: stops cleanly without corrupting buffer.
+  local s3 = typewriter.start({ bufnr = buf, winid = win, start_row0 = 1, end_row0 = 2 })
+  s3:push(string.rep("x = x + 1\n", 20))
+  assert(typewriter.is_active() == true, "s3 should be active before :PiAbort")
+  vim.cmd("PiAbort")
+  assert(typewriter.is_active() == false, ":PiAbort must immediately stop active typewriter")
+  assert(#vim.api.nvim_buf_get_extmarks(buf, typewriter.namespace(), 0, -1, {}) == 0, ":PiAbort must clear typewriter extmarks")
+
+  cfg.animation.speed = orig_speed
+  cfg.animation.tick_ms = orig_tick
+  vim.api.nvim_buf_delete(buf, { force = true })
+  vim.api.nvim_buf_delete(other_buf, { force = true })
+end)
+
+-- 24. Phase 5 UX: Standalone `lua/pi_agent/completion/ghost_text.lua` configurable via `opts.ghost_text`,
+--     `PiGhostText` dim italic highlight, `TextChangedI` debounce, inline + multiline extmarks,
+--     `expr = true` `<Tab>` smart accept/fallback, and immediate cleanup on `CursorMovedI`/`InsertLeave`/`BufLeave`.
+check("phase5_standalone_ghost_text_module", function()
+  local ghost_text = require("pi_agent.completion.ghost_text")
+  local ghost = require("pi_agent.ui.ghost")
+  local cfg = require("pi_agent.config").current
+
+  assert(type(cfg.ghost_text) == "table" and cfg.ghost_text.enabled == true, "opts.ghost_text.enabled default must be true")
+  assert(type(cfg.ghost_text.debounce_ms) == "number", "opts.ghost_text.debounce_ms must be numeric")
+  assert(cfg.ghost_text.keymap_accept == "<Tab>", "opts.ghost_text.keymap_accept default must be '<Tab>'")
+
+  local hl = vim.api.nvim_get_hl(0, { name = "PiGhostText", link = false })
+  assert(hl and (hl.italic == true or hl.fg ~= nil), "PiGhostText highlight group must be defined")
+
+  local buf = vim.api.nvim_create_buf(true, false)
+  vim.bo[buf].filetype = "lua"
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "local function greet()", "end" })
+  vim.api.nvim_set_current_buf(buf)
+  vim.api.nvim_win_set_cursor(0, { 1, 22 })
+
+  -- Smart <Tab> expression: when no ghost text is active, returns literal <Tab> without breaking indentation.
+  ghost.clear(buf)
+  local tab_map = vim.fn.maparg("<Tab>", "i", false, true)
+  assert(type(tab_map) == "table" and tab_map.expr == 1 and type(tab_map.callback) == "function", "<Tab> must be an expr=true Insert mapping")
+  local fallback_key = tab_map.callback()
+  assert(fallback_key == vim.api.nvim_replace_termcodes("<Tab>", true, true, true), "when no ghost text is visible, <Tab> expr must return literal <Tab>")
+
+  -- Render inline + multiline suggestion with PiGhostText and verify <Tab> expr accepts & returns "".
+  ghost.render(buf, 1, 22, "\n  return 'hola'")
+  assert(ghost.has_suggestion(buf) == true, "ghost suggestion should be active")
+  local gmarks = vim.api.nvim_buf_get_extmarks(buf, ghost.namespace(), 0, -1, { details = true })
+  assert(#gmarks == 1 and gmarks[1][4].virt_lines ~= nil, "expected virt_lines extmark for multiline ghost text")
+  local accepted_ret = tab_map.callback()
+  assert(accepted_ret == "", "when ghost text is active, <Tab> expr must return ''")
+  vim.wait(100, function() return not ghost.has_suggestion(buf) end, 10)
+  local after_accept = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  assert(after_accept[2] == "  return 'hola'", "<Tab> expr failed to insert ghost text into buffer")
+
+  -- Immediate cleanup on InsertLeave and BufLeave.
+  ghost.render(buf, 2, 16, " -- comment")
+  assert(ghost.has_suggestion(buf) == true, "ghost should be active before InsertLeave")
+  vim.api.nvim_exec_autocmds("InsertLeave", { buffer = buf })
+  assert(ghost.has_suggestion(buf) == false, "InsertLeave must clear ghost text immediately")
+
+  ghost.render(buf, 2, 16, " -- comment2")
+  vim.api.nvim_exec_autocmds("BufLeave", { buffer = buf })
+  assert(ghost.has_suggestion(buf) == false, "BufLeave must clear ghost text immediately")
+
+  assert(type(ghost_text.trigger) == "function" and type(ghost_text.accept) == "function", "ghost_text module API incomplete")
+  vim.api.nvim_buf_delete(buf, { force = true })
+end)
+
 vim.fn.delete(tmp_chat_sessions)
 vim.fn.delete(tmp_state)
 if #failures > 0 then

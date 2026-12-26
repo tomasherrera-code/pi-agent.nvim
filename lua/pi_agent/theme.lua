@@ -33,6 +33,9 @@ function M.get_winhighlight()
 end
 
 local function apply_auto()
+  local ok_c, comment_hl = pcall(vim.api.nvim_get_hl, 0, { name = "Comment", link = false })
+  local ghost_fg = (ok_c and comment_hl and comment_hl.fg) or "#7f848e"
+
   vim.api.nvim_set_hl(0, "PiAgentFloatNormal", { link = "NormalFloat" })
   vim.api.nvim_set_hl(0, "PiAgentFloatBorder", { link = "FloatBorder" })
   vim.api.nvim_set_hl(0, "PiAgentFloatTitle", { link = "FloatTitle" })
@@ -42,7 +45,10 @@ local function apply_auto()
   vim.api.nvim_set_hl(0, "PiAgentActive", { link = "DiagnosticOk" })
   vim.api.nvim_set_hl(0, "PiAgentMuted", { link = "Comment" })
   vim.api.nvim_set_hl(0, "PiAgentKey", { link = "Identifier" })
-  vim.api.nvim_set_hl(0, "PiAgentGhostText", { link = "Comment" })
+  vim.api.nvim_set_hl(0, "PiGhostText", { fg = ghost_fg, italic = true })
+  vim.api.nvim_set_hl(0, "PiAgentGhostText", { link = "PiGhostText" })
+  vim.api.nvim_set_hl(0, "PiAgentSpinner", { link = "DiagnosticInfo" })
+  vim.api.nvim_set_hl(0, "PiAgentTypewriterLine", { link = "DiffAdd" })
   vim.api.nvim_set_hl(0, "PiAgentNesSign", { link = "DiagnosticHint" })
   vim.api.nvim_set_hl(0, "PiAgentNesVirt", { link = "DiagnosticHint" })
 end
@@ -57,7 +63,10 @@ local function apply_rose()
   vim.api.nvim_set_hl(0, "PiAgentActive", { fg = rose_palette.ok, bold = true })
   vim.api.nvim_set_hl(0, "PiAgentMuted", { fg = rose_palette.soft_rose })
   vim.api.nvim_set_hl(0, "PiAgentKey", { fg = rose_palette.active_pink })
-  vim.api.nvim_set_hl(0, "PiAgentGhostText", { fg = "#8C6378", italic = true })
+  vim.api.nvim_set_hl(0, "PiGhostText", { fg = "#8C6378", italic = true })
+  vim.api.nvim_set_hl(0, "PiAgentGhostText", { link = "PiGhostText" })
+  vim.api.nvim_set_hl(0, "PiAgentSpinner", { fg = rose_palette.soft_rose, italic = true })
+  vim.api.nvim_set_hl(0, "PiAgentTypewriterLine", { bg = rose_palette.selection_bg })
   vim.api.nvim_set_hl(0, "PiAgentNesSign", { fg = rose_palette.active_pink, bold = true })
   vim.api.nvim_set_hl(0, "PiAgentNesVirt", { fg = rose_palette.soft_rose, italic = true })
 end

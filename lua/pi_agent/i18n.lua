@@ -514,6 +514,107 @@ function M.set_lang(code)
   return true
 end
 
+local PHASE_UX_I18N = {
+  en = {
+    spinner_thinking = "Thinking...",
+    key_visual_menu = "Selection actions menu",
+    key_explain = "Explain selected code",
+    key_refactor = "Refactor selected code",
+    key_abort = "Abort active AI generation",
+    menu_abort = "Abort active generation",
+    cs_abort = "Flush typewriter (<Esc>) / Abort generation (:PiAbort)",
+  },
+  es = {
+    spinner_thinking = "Pensando...",
+    key_visual_menu = "Menú de acciones sobre selección",
+    key_explain = "Explicar código seleccionado",
+    key_refactor = "Refactorizar código seleccionado",
+    key_abort = "Abortar generación activa",
+    menu_abort = "Abortar generación activa",
+    cs_abort = "Volcar tipeo (<Esc>) / Abortar generación (:PiAbort)",
+  },
+  pt = {
+    spinner_thinking = "Pensando...",
+    key_visual_menu = "Menu de ações da seleção",
+    key_explain = "Explicar código selecionado",
+    key_refactor = "Refatorar código selecionado",
+    key_abort = "Abortar geração ativa",
+    menu_abort = "Abortar geração ativa",
+    cs_abort = "Completar digitação (<Esc>) / Abortar (:PiAbort)",
+  },
+  zh = {
+    spinner_thinking = "思考中...",
+    key_visual_menu = "选区操作菜单",
+    key_explain = "解释选中代码",
+    key_refactor = "重构选中代码",
+    key_abort = "中止当前生成",
+    menu_abort = "中止当前生成",
+    cs_abort = "立即输出动画 (<Esc>) / 中止生成 (:PiAbort)",
+  },
+  ja = {
+    spinner_thinking = "思考中...",
+    key_visual_menu = "選択範囲アクションメニュー",
+    key_explain = "選択コードを解説",
+    key_refactor = "選択コードをリファクタリング",
+    key_abort = "生成を中止",
+    menu_abort = "生成を中止",
+    cs_abort = "即時出力 (<Esc>) / 生成中止 (:PiAbort)",
+  },
+  ko = {
+    spinner_thinking = "생각 중...",
+    key_visual_menu = "선택 영역 작업 메뉴",
+    key_explain = "선택한 코드 설명",
+    key_refactor = "선택한 코드 리팩터링",
+    key_abort = "활성 생성 중단",
+    menu_abort = "활성 생성 중단",
+    cs_abort = "즉시 출력 (<Esc>) / 생성 중단 (:PiAbort)",
+  },
+  fr = {
+    spinner_thinking = "Réflexion...",
+    key_visual_menu = "Menu d'actions sur la sélection",
+    key_explain = "Expliquer le code sélectionné",
+    key_refactor = "Refactoriser le code sélectionné",
+    key_abort = "Interrompre la génération",
+    menu_abort = "Interrompre la génération",
+    cs_abort = "Terminer la frappe (<Esc>) / Interrompre (:PiAbort)",
+  },
+  de = {
+    spinner_thinking = "Denke nach...",
+    key_visual_menu = "Auswahl-Aktionsmenü",
+    key_explain = "Ausgewählten Code erklären",
+    key_refactor = "Ausgewählten Code refaktorieren",
+    key_abort = "Aktive Generierung abbrechen",
+    menu_abort = "Aktive Generierung abbrechen",
+    cs_abort = "Sofort ausgeben (<Esc>) / Abbrechen (:PiAbort)",
+  },
+  it = {
+    spinner_thinking = "Elaborazione...",
+    key_visual_menu = "Menu azioni selezione",
+    key_explain = "Spiega codice selezionato",
+    key_refactor = "Refactoring codice selezionato",
+    key_abort = "Interrompi generazione attiva",
+    menu_abort = "Interrompi generazione attiva",
+    cs_abort = "Completa scrittura (<Esc>) / Interrompi (:PiAbort)",
+  },
+  ru = {
+    spinner_thinking = "Думаю...",
+    key_visual_menu = "Меню действий с выделением",
+    key_explain = "Объяснить выделенный код",
+    key_refactor = "Рефакторинг выделенного кода",
+    key_abort = "Прервать генерацию",
+    menu_abort = "Прервать генерацию",
+    cs_abort = "Мгновенный вывод (<Esc>) / Прервать (:PiAbort)",
+  },
+}
+
+for code, extra in pairs(PHASE_UX_I18N) do
+  if DICT[code] then
+    for k, v in pairs(extra) do
+      DICT[code][k] = v
+    end
+  end
+end
+
 --- Translate `key` into the current active language (falling back to English).
 --- @param key string
 --- @return string

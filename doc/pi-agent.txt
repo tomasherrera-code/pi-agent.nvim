@@ -25,8 +25,11 @@ SETUP                                           *pi-agent-setup*
     require("pi_agent").setup({
       theme = { preset = "auto" }, -- "auto" (colorscheme) | "rose"
       ui = { icons = true, picker = "float" },
+      ghost_text = { enabled = true, debounce_ms = 400, keymap_accept = "<Tab>" },
+      spinner = { enabled = true, interval_ms = 90 },
+      animation = { enabled = true, tick_ms = 12, speed = 2 },
       terminal = { layout = "float" }, -- "float" | "right" | "bottom"
-      keys = { prefix = "<leader>a" },
+      keys = { prefix = "<leader>a", which_key = true },
     })
 <
 
@@ -41,6 +44,12 @@ COMMANDS                                        *pi-agent-commands*
 
                                                 *:PiCompleteToggle*
 :PiCompleteToggle   Toggle Copilot-style inline FIM ghost-text completion.
+
+                                                *:PiAbort*
+:PiAbort [flush]    Abort active AI generation, cursor spinner, or typewriter
+                    animation cleanly (`:PiAbort flush` dumps queued text).
+                    Pressing `<Esc>` in Normal mode during typewriter streaming
+                    also flushes all remaining queued text immediately.
 
                                                 *:InlineEdit*
 :[range]InlineEdit [prompt]
@@ -75,13 +84,16 @@ MAPPINGS                                        *pi-agent-mappings*
 
 Default prefix `<leader>a` (`keys.prefix`; per-key overrides in `keys.mappings`):
 
-  {prefix}<Space>  (n)   Quick Action Palette (includes Cheatsheet & Language)
-  {prefix}?        (n)   Keyboard Cheatsheet (`:Pi keys`)
+  {prefix}<Space>  (n/v) Quick Action Palette (Selection Menu in Visual mode)
+  {prefix}?        (n/v) Keyboard Cheatsheet (`:Pi keys`)
   {prefix}L        (n)   Change UI language (`:Pi lang`)
-  {prefix}C        (n/x) Toggle side-by-side `pi-(<modelo>)` chat
+  {prefix}C        (n/v) Toggle side-by-side `pi-(<modelo>)` chat
   {prefix}t        (n/t) Toggle persistent agent TUI
   {prefix}i        (n)   Toggle inline FIM ghost-text completion
-  {prefix}a        (n/x) At the Cursor: virtual answer or unsaved edit (`u`)
+  {prefix}a        (n/v) At the Cursor: spinner + virtual answer or typewriter edit (`u`)
+  {prefix}e        (v)   Explain visual selection below block
+  {prefix}f        (v)   Refactor visual selection with typewriter streaming
+  {prefix}x        (n/v) Abort active AI generation (`:PiAbort`)
 
 Insert-mode FIM mappings (`completion.keymap`):
   <Tab>            (i)   Accept full ghost suggestion (yields to cmp/blink/PUM)

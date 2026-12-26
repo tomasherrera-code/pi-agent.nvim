@@ -10,6 +10,8 @@ local openai_adapter = require("pi_agent.api.adapters.openai")
 local gemini_adapter = require("pi_agent.api.adapters.gemini")
 local theme = require("pi_agent.theme")
 local icons = require("pi_agent.icons")
+local spinner = require("pi_agent.ui.spinner")
+local typewriter = require("pi_agent.ui.typewriter")
 
 local M = {}
 
@@ -54,7 +56,7 @@ function M.namespace()
 end
 
 function M.is_streaming()
-  return active_stream ~= nil
+  return active_stream ~= nil or typewriter.is_active()
 end
 
 function M.has_virtual_answer(bufnr)
@@ -160,8 +162,18 @@ local function render_virtual_answer(bufnr, anchor_line1, text, is_final)
     local dismiss = function()
       M.clear_highlights(bufnr)
     end
-    vim.keymap.set("n", "q", dismiss, { buffer = bufnr, nowait = true, silent = true })
-    vim.keymap.set("n", "<Esc>", dismiss, { buffer = bufnr, nowait = true, silent = true })
+    vim.keymap.set("n", "q", dismiss, {
+      buffer = bufnr,
+      nowait = true,
+      silent = true,
+      desc = "pi-agent: Close virtual answer",
+    })
+    vim.keymap.set("n", "<Esc>", dismiss, {
+      buffer = bufnr,
+      nowait = true,
+      silent = true,
+      desc = "pi-agent: Dismiss virtual answer",
+    })
     vim.api.nvim_create_autocmd("InsertEnter", {
       buffer = bufnr,
       once = true,
@@ -402,7 +414,9 @@ local function capture_target_context(bufnr, start_line, end_line, is_visual)
   }
 end
 
-function M.cancel()
+function M.cancel(opts)
+  spinner.stop()
+  typewriter.abort(opts)
   if active_stream then
     local s = active_stream
     active_stream = nil
@@ -415,19 +429,43 @@ local function execute_stream(ctx, instruction)
   M.clear_highlights(ctx.bufnr)
 
   local bufnr = ctx.bufnr
+  local winid = ctx.winid
   local locked_mode = nil
   local start0 = nil
   local cur_end0 = nil
   local first_write = true
   local last_lines = nil
+  local tw_session = nil
   local accumulated = ""
   local flush_scheduled = false
+  local got_first_chunk = false
   local stream_token = {}
   active_stream = { cancel = function() end, token = stream_token }
+
+  -- Phase 3: Show animated virtual-text spinner at cursor or end of visual selection block.
+  spinner.start(bufnr, ctx.end_line)
+
+  local function use_typewriter()
+    local acfg = config.current and config.current.animation
+    return not acfg or acfg.enabled ~= false
+  end
+
+  local function ensure_bounds()
+    if not start0 then
+      if locked_mode == "insert" and not ctx.is_visual and not ctx.is_empty_line then
+        start0 = ctx.end_line
+        cur_end0 = ctx.end_line
+      else
+        start0 = ctx.start_line - 1
+        cur_end0 = ctx.end_line
+      end
+    end
+  end
 
   local function apply_update(is_final)
     flush_scheduled = false
     if not vim.api.nvim_buf_is_valid(bufnr) then
+      spinner.stop(bufnr)
       return
     end
 
@@ -448,14 +486,29 @@ local function execute_stream(ctx, instruction)
       return
     end
 
-    if not start0 then
-      if locked_mode == "insert" and not ctx.is_visual and not ctx.is_empty_line then
-        start0 = ctx.end_line
-        cur_end0 = ctx.end_line
-      else
-        start0 = ctx.start_line - 1
-        cur_end0 = ctx.end_line
+    ensure_bounds()
+
+    if use_typewriter() then
+      if not tw_session then
+        tw_session = typewriter.start({
+          bufnr = bufnr,
+          winid = winid,
+          start_row0 = start0,
+          end_row0 = cur_end0,
+          on_complete = function(s0, e0)
+            if vim.api.nvim_buf_is_valid(bufnr) then
+              mark_lines(bufnr, s0, e0)
+              schedule_auto_clear(bufnr)
+            end
+          end,
+        })
       end
+      if is_final then
+        tw_session:finish(payload)
+      else
+        tw_session:set_target(payload)
+      end
+      return
     end
 
     local new_lines = vim.split(payload, "\n", { plain = true })
@@ -487,6 +540,7 @@ local function execute_stream(ctx, instruction)
     if not provider then
       active_stream = nil
       vim.schedule(function()
+        spinner.stop(bufnr)
         vim.api.nvim_echo({ { " pi cursor: " .. tostring(err or "sin proveedor"), "DiagnosticError" } }, false, {})
       end)
       return
@@ -504,6 +558,12 @@ local function execute_stream(ctx, instruction)
         end
         local delta = extract_delta(decoded)
         if delta and delta ~= "" then
+          if not got_first_chunk then
+            got_first_chunk = true
+            vim.schedule(function()
+              spinner.stop(bufnr)
+            end)
+          end
           accumulated = accumulated .. delta
           if not flush_scheduled then
             flush_scheduled = true
@@ -520,9 +580,10 @@ local function execute_stream(ctx, instruction)
           if not active_stream or active_stream.token ~= stream_token then
             return
           end
+          spinner.stop(bufnr)
           apply_update(true)
           active_stream = nil
-          if locked_mode ~= "answer" then
+          if locked_mode ~= "answer" and not use_typewriter() then
             schedule_auto_clear(bufnr)
           end
         end)
@@ -532,6 +593,8 @@ local function execute_stream(ctx, instruction)
           if not active_stream or active_stream.token ~= stream_token then
             return
           end
+          spinner.stop(bufnr)
+          typewriter.abort()
           active_stream = nil
           M.clear_highlights(bufnr)
           vim.api.nvim_echo({ { " pi cursor: " .. tostring(stream_err), "DiagnosticError" } }, false, {})
@@ -586,6 +649,7 @@ function M.prompt(cmd_opts)
   end
 
   local ctx = capture_target_context(target_buf, start_line, end_line, is_visual)
+  ctx.winid = target_win
 
   if cmd_opts and cmd_opts.args and vim.trim(cmd_opts.args) ~= "" then
     execute_stream(ctx, vim.trim(cmd_opts.args))
@@ -667,16 +731,40 @@ function M.prompt(cmd_opts)
   active_prompt = { close = close_win, submit = submit, win = pwin, buf = pbuf }
 
   local map_opts = { buffer = pbuf, nowait = true, silent = true }
-  vim.keymap.set({ "i", "n" }, "<CR>", submit, map_opts)
-  vim.keymap.set({ "i", "n" }, "<Esc>", close_win, map_opts)
-  vim.keymap.set({ "i", "n" }, "<C-c>", close_win, map_opts)
-  vim.keymap.set("n", "q", close_win, map_opts)
+  vim.keymap.set({ "i", "n" }, "<CR>", submit, vim.tbl_extend("force", map_opts, { desc = "pi-agent: Submit cursor prompt" }))
+  vim.keymap.set({ "i", "n" }, "<Esc>", close_win, vim.tbl_extend("force", map_opts, { desc = "pi-agent: Cancel cursor prompt" }))
+  vim.keymap.set({ "i", "n" }, "<C-c>", close_win, vim.tbl_extend("force", map_opts, { desc = "pi-agent: Cancel cursor prompt" }))
+  vim.keymap.set("n", "q", close_win, vim.tbl_extend("force", map_opts, { desc = "pi-agent: Close cursor prompt" }))
 
   if #vim.api.nvim_list_uis() > 0 then
     vim.cmd("startinsert")
   end
 
   return pwin, pbuf
+end
+
+--- Explain the active visual selection (or current line) as non-mutating virtual lines below the block.
+--- @param range_opts table|nil `{ line1: integer, line2: integer }`
+function M.explain_selection(range_opts)
+  local opts = { args = "Explicá de forma clara y concisa qué hace este bloque de código." }
+  if range_opts and range_opts.line1 and range_opts.line2 then
+    opts.range = 2
+    opts.line1 = range_opts.line1
+    opts.line2 = range_opts.line2
+  end
+  M.prompt(opts)
+end
+
+--- Refactor the active visual selection (or current line) with progressive typewriter streaming.
+--- @param range_opts table|nil `{ line1: integer, line2: integer }`
+function M.refactor_selection(range_opts)
+  local opts = { args = "Refactorizá y mejorá la claridad y calidad de este código manteniendo su comportamiento exacto." }
+  if range_opts and range_opts.line1 and range_opts.line2 then
+    opts.range = 2
+    opts.line1 = range_opts.line1
+    opts.line2 = range_opts.line2
+  end
+  M.prompt(opts)
 end
 
 function M.setup(opts)
